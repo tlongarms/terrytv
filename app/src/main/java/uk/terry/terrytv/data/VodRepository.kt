@@ -46,7 +46,9 @@ class VodRepository(
 
     suspend fun refresh(cfg: ServerConfig, force: Boolean = false) {
         val current = _data.value
-        if (!force && current != null && System.currentTimeMillis() - current.savedAt < STALE_AFTER_MS) return
+        // An empty result is checked again sooner, so VOD switched on in Dispatcharr shows up the same evening.
+        val staleAfter = if (current != null && current.movies.isEmpty() && current.series.isEmpty()) EMPTY_STALE_AFTER_MS else STALE_AFTER_MS
+        if (!force && current != null && System.currentTimeMillis() - current.savedAt < staleAfter) return
         if (!lock.tryLock()) return
         try {
             _refreshing.value = true
@@ -73,5 +75,6 @@ class VodRepository(
 
     companion object {
         const val STALE_AFTER_MS = 12L * 60 * 60 * 1000
+        const val EMPTY_STALE_AFTER_MS = 30L * 60 * 1000
     }
 }
