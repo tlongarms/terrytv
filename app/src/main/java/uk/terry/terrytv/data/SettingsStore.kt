@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import uk.terry.terrytv.BuildConfig
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -138,7 +139,9 @@ class SettingsStore(private val context: Context) {
 
     val config: Flow<ServerConfig?> = context.dataStore.data.map { p ->
         val cfg = ServerConfig(p[Keys.server].orEmpty(), p[Keys.user].orEmpty(), p[Keys.pass].orEmpty())
-        cfg.takeIf { it.isComplete }
+        // Nothing saved yet: use the login baked into a "family" build (empty in normal builds).
+        val preset = ServerConfig(BuildConfig.PRESET_SERVER, BuildConfig.PRESET_USER, BuildConfig.PRESET_PASS)
+        cfg.takeIf { it.isComplete } ?: preset.takeIf { it.isComplete }
     }
 
     val lastChannel: Flow<Int?> = context.dataStore.data.map { it[Keys.lastChannel] }

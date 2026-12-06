@@ -6,3 +6,6 @@ local.properties
 *.iml
 captures/
 *.apk
+
+# Pre-filled family build login - never commit
+preset.properties

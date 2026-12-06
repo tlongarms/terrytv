@@ -11,6 +11,14 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// One-off pre-filled build for family: preset.properties stays on this PC only (it is in .gitignore).
+val presetProps = Properties().apply {
+    val f = rootProject.file("preset.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun javaString(v: String?): String =
+    "\"" + (v ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "uk.terry.terrytv"
     compileSdk = 35
@@ -21,6 +29,9 @@ android {
         targetSdk = 35
         versionCode = 4
         versionName = "0.3.0"
+        buildConfigField("String", "PRESET_SERVER", "\"\"")
+        buildConfigField("String", "PRESET_USER", "\"\"")
+        buildConfigField("String", "PRESET_PASS", "\"\"")
     }
 
     // One fixed TerryTV key for every build, so updates install over the top and keep settings (spec R8).
@@ -41,6 +52,15 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("terrytv")
         }
+        // "family": same app, but the server and login from preset.properties are filled in on first start.
+        create("family") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            signingConfig = signingConfigs.getByName("terrytv")
+            buildConfigField("String", "PRESET_SERVER", javaString(presetProps.getProperty("server")))
+            buildConfigField("String", "PRESET_USER", javaString(presetProps.getProperty("user")))
+            buildConfigField("String", "PRESET_PASS", javaString(presetProps.getProperty("pass")))
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -48,6 +68,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -1,0 +1,5 @@
+# Copy this file to preset.properties (same folder), fill it in, then build the "family" variant.
+# preset.properties is ignored by git, so the login never leaves this PC.
+server=http://paulphoenix.uk
+user=
+pass=
