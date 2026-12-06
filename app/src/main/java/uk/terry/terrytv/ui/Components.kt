@@ -1,0 +1,186 @@
+@file:OptIn(ExperimentalTvMaterial3Api::class)
+
+package uk.terry.terrytv.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+val Mono = FontFamily.Monospace
+
+/** The TerryTV wordmark: bracket with a play mark, "Terry" in white, "TV" in blue. */
+@Composable
+fun Logo(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Canvas(Modifier.size(30.dp, 22.dp)) {
+            val u = size.width / 30f
+            val stroke = Stroke(width = 2.4f * u, cap = StrokeCap.Round)
+            val bracket = Path().apply {
+                moveTo(14 * u, 2 * u); lineTo(6 * u, 2 * u)
+                quadraticTo(2 * u, 2 * u, 2 * u, 6 * u)
+                lineTo(2 * u, 16 * u)
+                quadraticTo(2 * u, 20 * u, 6 * u, 20 * u)
+                lineTo(14 * u, 20 * u)
+            }
+            drawPath(bracket, Color.White, style = stroke)
+            drawLine(Color.White, Offset(14 * u, 2 * u), Offset(28 * u, 3.5f * u), 2.4f * u, StrokeCap.Round)
+            drawLine(Color.White, Offset(14 * u, 20 * u), Offset(28 * u, 18.5f * u), 2.4f * u, StrokeCap.Round)
+            val play = Path().apply {
+                moveTo(9 * u, 7.5f * u); lineTo(15 * u, 11 * u); lineTo(9 * u, 14.5f * u); close()
+            }
+            drawPath(play, TT.Accent)
+        }
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = Color.White)) { append("Terry") }
+                withStyle(SpanStyle(color = TT.Accent)) { append("TV") }
+            },
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+fun Clock() {
+    var now by remember { mutableStateOf(Date()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = Date()
+            delay(20_000)
+        }
+    }
+    val fmt = remember { SimpleDateFormat("EEE d MMM  HH:mm", Locale.UK) }
+    Text(fmt.format(now), color = TT.Soft, fontFamily = Mono, fontSize = 15.sp)
+}
+
+/** Header refresh state: never blocks input (spec A1). */
+@Composable
+fun RefreshStatus(refreshing: Boolean, lastRefreshAt: Long?, error: String?) {
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.UK) }
+    val text = when {
+        refreshing -> "Updating…"
+        error != null && lastRefreshAt != null -> "Offline - last updated ${fmt.format(Date(lastRefreshAt))}"
+        error != null -> "Server unreachable"
+        else -> null
+    }
+    if (text != null) {
+        Text(text, color = if (refreshing) TT.Accent else TT.Muted, fontSize = 14.sp)
+    }
+}
+
+/** A focusable, clickable TV surface with the TerryTV focus style. */
+@Composable
+fun TvTile(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    radius: Dp = 6.dp,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(radius)
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier,
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) TT.Raised else Color.Transparent,
+            contentColor = TT.Text,
+            focusedContainerColor = TT.Focus,
+            focusedContentColor = Color.White,
+            pressedContainerColor = TT.Focus,
+            pressedContentColor = Color.White,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, TT.Accent), shape = shape),
+        ),
+        content = content,
+    )
+}
+
+@Composable
+fun KeyHints(vararg hints: Pair<String, String>) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .background(TT.Rail)
+            .padding(horizontal = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
+    ) {
+        hints.forEach { (key, label) ->
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = TT.Text, fontWeight = FontWeight.Bold)) { append(key) }
+                    append("  $label")
+                },
+                color = TT.Muted,
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+/** A thin progress track, used for now-playing progress. */
+@Composable
+fun ProgressTrack(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.height(3.dp)) {
+        drawRoundRect(TT.Track, cornerRadius = CornerRadius(2f, 2f))
+        drawRoundRect(
+            color,
+            size = size.copy(width = size.width * fraction.coerceIn(0f, 1f)),
+            cornerRadius = CornerRadius(2f, 2f),
+        )
+    }
+}
+
+@Composable
+fun CenterMessage(text: String, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(text, color = TT.Muted, fontSize = 18.sp)
+    }
+}

@@ -1,0 +1,131 @@
+package uk.terry.terrytv
+
+import android.os.Bundle
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import uk.terry.terrytv.ui.AppViewModel
+import uk.terry.terrytv.ui.HomeScreen
+import uk.terry.terrytv.ui.Mono
+import uk.terry.terrytv.ui.PlayerScreen
+import uk.terry.terrytv.ui.Screen
+import uk.terry.terrytv.ui.SettingsScreen
+import uk.terry.terrytv.ui.TT
+import uk.terry.terrytv.ui.TerryTvTheme
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            TerryTvTheme { TerryTvApp(vm) }
+        }
+    }
+}
+
+@Composable
+fun TerryTvApp(vm: AppViewModel) {
+    val screen by vm.screen.collectAsState()
+
+    // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
+    var digits by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    fun commit() {
+        val n = digits.toIntOrNull()
+        digits = ""
+        if (n == null) return
+        val ch = vm.channelByNumber(n)
+        if (ch != null) vm.play(ch) else notice = "No channel $n"
+    }
+
+    LaunchedEffect(digits) {
+        if (digits.isNotEmpty()) {
+            delay(2_000)
+            commit()
+        }
+    }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(2_000)
+            notice = null
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(TT.Bg)
+            .onPreviewKeyEvent { ev ->
+                if (screen == Screen.Settings || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val code = ev.nativeKeyEvent.keyCode
+                val digit = when (code) {
+                    in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 -> code - AndroidKeyEvent.KEYCODE_0
+                    in AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9 -> code - AndroidKeyEvent.KEYCODE_NUMPAD_0
+                    else -> null
+                }
+                when {
+                    digit != null -> {
+                        if (digits.length < 4) digits += digit
+                        true
+                    }
+                    digits.isNotEmpty() && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> {
+                        commit()
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        when (screen) {
+            Screen.Loading -> Unit
+            Screen.Settings -> SettingsScreen(vm)
+            Screen.Home -> HomeScreen(vm)
+            Screen.Player -> PlayerScreen(vm)
+        }
+
+        val shown = when {
+            digits.isNotEmpty() -> digits + "_"
+            notice != null -> notice
+            else -> null
+        }
+        if (shown != null) {
+            Text(
+                shown,
+                fontFamily = Mono,
+                fontSize = if (digits.isNotEmpty()) 40.sp else 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TT.Text,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(32.dp)
+                    .background(TT.Overlay, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
