@@ -5,6 +5,7 @@ package uk.terry.terrytv.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -220,3 +221,21 @@ fun hhmm(ms: Long): String = SimpleDateFormat("HH:mm", Locale.UK).format(Date(ms
 /** Fraction of a programme that has elapsed. */
 fun progressOf(start: Long, stop: Long, now: Long): Float =
     if (stop <= start) 0f else ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)
+
+/** Small outlined badge for the stream quality: 4K, FHD, HD or SD. */
+@Composable
+fun QualityBadge(quality: String?, modifier: Modifier = Modifier) {
+    if (quality == null) return
+    val color = when (quality) {
+        "4K", "FHD" -> TT.Accent
+        "HD" -> TT.Soft
+        else -> TT.Dim
+    }
+    Box(
+        modifier
+            .border(1.dp, color, RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(quality, color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+    }
+}

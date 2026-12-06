@@ -103,7 +103,7 @@ fun HomeScreen(vm: AppViewModel) {
         } else {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 // Category rail: Favourites and Recent first (spec H1, F1, R4).
-                LazyColumn(Modifier.width(230.dp).fillMaxHeight().background(TT.Rail).padding(vertical = 12.dp)) {
+                LazyColumn(Modifier.width(196.dp).fillMaxHeight().background(TT.Rail).padding(vertical = 8.dp)) {
                     itemsIndexed(categories, key = { _, c -> c.id }) { _, cat ->
                         val isSel = cat.id == selected
                         TvTile(
@@ -114,13 +114,13 @@ fun HomeScreen(vm: AppViewModel) {
                                 if (it.isFocused) { vm.selectCategory(cat.id); moving = null }
                             },
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (cat.id == CAT_FAVOURITES) {
                                     Text("★ ", color = TT.Star, fontSize = 15.sp)
                                 }
                                 Text(
-                                    cat.name,
-                                    fontSize = 15.sp,
+                                    cat.name.replace(Regex("^[A-Z]{2,3}\\s*\\|\\s*"), ""),
+                                    fontSize = 13.sp,
                                     fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -132,12 +132,11 @@ fun HomeScreen(vm: AppViewModel) {
                     }
                 }
 
-                // Channel table with logos and now/next (spec H2).
+                // Channel list: logo, number, name with quality badge, and what's on now (spec H2).
+                // Sized for the Fire TV's 960 x 540 dp screen.
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("CHANNEL", color = TT.Muted, fontSize = 12.sp, letterSpacing = 1.sp, modifier = Modifier.width(300.dp))
-                        Text("NOW", color = TT.Muted, fontSize = 12.sp, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
-                        Text("NEXT", color = TT.Muted, fontSize = 12.sp, letterSpacing = 1.sp, modifier = Modifier.width(190.dp))
+                    Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("CHANNEL  -  ON NOW", color = TT.Muted, fontSize = 11.sp, letterSpacing = 1.sp)
                     }
                     if (channels.isEmpty()) {
                         val msg = when (selected) {
@@ -173,46 +172,45 @@ fun HomeScreen(vm: AppViewModel) {
                                         }
                                     },
                             ) {
-                                Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Row(Modifier.width(300.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        ChannelLogo(vm.logoUrl(ch), ch.name, 36.dp)
-                                        Spacer(Modifier.width(12.dp))
-                                        Text("${ch.num}", color = TT.Soft, fontFamily = Mono, fontSize = 14.sp, modifier = Modifier.width(44.dp))
-                                        Text(
-                                            ch.name,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                        )
-                                        if (ch.key in favourites) Text("★", color = TT.Star, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
-                                    }
-                                    Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        if (isMoving) {
-                                            Text("MOVING - Up / Down to place, OK to drop", color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                        } else if (nowP != null) {
-                                            Text(nowP.title, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            ProgressTrack(progressOf(nowP.start, nowP.stop, now), if (ch.id == focused?.id) TT.Accent else TT.Dim, Modifier.fillMaxWidth())
-                                        } else {
-                                            Text("No guide data", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 15.sp)
+                                Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    ChannelLogo(vm.logoUrl(ch), ch.name, 30.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("${ch.num}", color = TT.Soft, fontFamily = Mono, fontSize = 13.sp, modifier = Modifier.width(36.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                ch.name,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            QualityBadge(ch.quality)
+                                            if (ch.key in favourites) Text("  ★", color = TT.Star, fontSize = 12.sp)
+                                        }
+                                        when {
+                                            isMoving -> Text("MOVING - Up / Down, OK to drop", color = TT.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            nowP != null -> {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(nowP.title, color = TT.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                                    nextP?.let {
+                                                        Text("  then ${hhmm(it.start)}", color = TT.Dim, fontSize = 11.sp, maxLines = 1)
+                                                    }
+                                                }
+                                                ProgressTrack(progressOf(nowP.start, nowP.stop, now), if (ch.id == focused?.id) TT.Accent else TT.Dim, Modifier.fillMaxWidth())
+                                            }
+                                            else -> Text("No guide data", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 12.sp)
                                         }
                                     }
-                                    Text(
-                                        nextP?.let { "${hhmm(it.start)}  ${it.title}" } ?: "",
-                                        color = TT.Muted,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.width(190.dp),
-                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                InfoPanel(vm, focused, Modifier.width(400.dp).fillMaxHeight())
+                InfoPanel(vm, focused, Modifier.width(300.dp).fillMaxHeight())
             }
         }
 
@@ -260,8 +258,8 @@ private fun InfoPanel(vm: AppViewModel, channel: Channel?, modifier: Modifier) {
         preview.prepare()
     }
 
-    Column(modifier.padding(horizontal = 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(352.dp, 198.dp).background(TT.Preview), contentAlignment = Alignment.Center) {
+    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(268.dp, 151.dp).background(TT.Preview), contentAlignment = Alignment.Center) {
             Text("PREVIEW", color = TT.Dim, fontSize = 12.sp, letterSpacing = 2.sp)
             AndroidView(
                 factory = { ctx ->
@@ -279,35 +277,38 @@ private fun InfoPanel(vm: AppViewModel, channel: Channel?, modifier: Modifier) {
         if (channel != null) {
             val (nowP, _) = guide.nowNext(channel.id, now)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ChannelLogo(vm.logoUrl(channel), channel.name, 28.dp)
-                Spacer(Modifier.width(10.dp))
+                ChannelLogo(vm.logoUrl(channel), channel.name, 22.dp)
+                Spacer(Modifier.width(8.dp))
                 Text(
                     "${channel.num}  ${channel.name.uppercase()}",
                     color = TT.Accent,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                Spacer(Modifier.width(6.dp))
+                QualityBadge(channel.quality)
             }
             if (nowP != null) {
-                Text(nowP.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TT.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(nowP.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TT.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val left = ((nowP.stop - now) / 60_000).coerceAtLeast(0)
-                Text("${hhmm(nowP.start)} - ${hhmm(nowP.stop)}  -  ${left} min left", color = TT.Muted, fontSize = 14.sp)
+                Text("${hhmm(nowP.start)} - ${hhmm(nowP.stop)}  -  ${left} min left", color = TT.Muted, fontSize = 12.sp)
                 ProgressTrack(progressOf(nowP.start, nowP.stop, now), TT.Accent, Modifier.fillMaxWidth())
                 nowP.desc?.let {
-                    Text(it, color = TT.Soft, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(it, color = TT.Soft, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Column {
                     guide.upcoming(channel.id, now, 3).forEach { p ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Text(hhmm(p.start), fontFamily = Mono, color = TT.Soft, fontSize = 13.sp, modifier = Modifier.width(56.dp))
-                            Text(p.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                            Text(hhmm(p.start), fontFamily = Mono, color = TT.Soft, fontSize = 12.sp, modifier = Modifier.width(48.dp))
+                            Text(p.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             } else {
-                Text(channel.name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TT.Text)
+                Text(channel.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TT.Text)
                 Text("No guide data for this channel", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 14.sp)
             }
         }

@@ -38,6 +38,8 @@ data class Channel(
     val categoryId: String,
     val logo: String? = null,
     val epgId: String? = null,
+    /** Quality tag taken from the provider name, shown as a badge: 4K, FHD, HD or SD. */
+    val quality: String? = null,
 )
 
 /** What is stored on the device so the app can open instantly without a refresh. */

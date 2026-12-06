@@ -17,6 +17,21 @@ object NameCleaner {
 
     private val spaces = Regex("\\s{2,}")
 
+    private val qualityTag = Regex("\\b(FHD|UHD|4K|HD|SD)\\b", RegexOption.IGNORE_CASE)
+
+    /** The quality tag in a provider name, for the badge: "4K", "FHD", "HD" or "SD" (null if none). */
+    fun quality(raw: String): String? {
+        val tags = qualityTag.findAll(raw.replace(decorative, " ")).map { it.value.uppercase() }.toList()
+        if ("ᴴᴰ" in raw || "\u1D34\u1D30" in raw) return "HD"
+        return when (tags.lastOrNull()) {
+            "UHD", "4K" -> "4K"
+            "FHD" -> "FHD"
+            "HD" -> "HD"
+            "SD" -> "SD"
+            else -> null
+        }
+    }
+
     fun clean(raw: String): String {
         var s = raw.replace(decorative, " ")
         s = s.replace(prefix, "")

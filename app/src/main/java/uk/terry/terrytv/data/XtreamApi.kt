@@ -62,6 +62,7 @@ class XtreamApi(
                 categoryId = o["category_id"].str().orEmpty(),
                 logo = o["stream_icon"].str()?.takeIf { it.isNotBlank() },
                 epgId = o["epg_channel_id"].str()?.takeIf { it.isNotBlank() },
+                quality = NameCleaner.quality(raw),
             )
         }.sortedWith(compareBy<Channel> { it.num }.thenBy { it.name })
     }

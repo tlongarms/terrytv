@@ -19,8 +19,8 @@ android {
         applicationId = "uk.terry.terrytv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     // One fixed TerryTV key for every build, so updates install over the top and keep settings (spec R8).

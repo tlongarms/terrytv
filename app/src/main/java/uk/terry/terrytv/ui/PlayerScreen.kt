@@ -327,10 +327,14 @@ private fun InfoBanner(
             Text("${channel.num}", fontFamily = Mono, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                channel.name.uppercase() + if (vm.isFavourite(channel)) "  ★" else "",
-                color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    channel.name.uppercase() + if (vm.isFavourite(channel)) "  ★" else "",
+                    color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
+                )
+                Spacer(Modifier.width(8.dp))
+                QualityBadge(channel.quality)
+            }
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (times != null && progress != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -385,7 +389,11 @@ private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPic
                     Spacer(Modifier.width(10.dp))
                     Text("${c.num}", fontFamily = Mono, color = TT.Soft, fontSize = 14.sp, modifier = Modifier.width(44.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(6.dp))
+                            QualityBadge(c.quality)
+                        }
                         Text(nowP?.title ?: "No guide data", color = TT.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
