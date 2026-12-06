@@ -122,7 +122,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 // Open from the cache now; refresh quietly behind it (spec A1).
                 _screen.value = Screen.Home
-                refreshInBackground(cfg, force = false)
+                // A cache from before quality badges existed is refreshed once in the background.
+                val oldCache = repo.data.value?.channels?.let { list -> list.isNotEmpty() && list.none { it.quality != null } } == true
+                refreshInBackground(cfg, force = oldCache)
             }
         }
         viewModelScope.launch {
