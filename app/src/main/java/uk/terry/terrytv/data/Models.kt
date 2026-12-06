@@ -59,3 +59,29 @@ data class AccountStatus(
     val ok: Boolean,
     val message: String,
 )
+
+/** One programme from the guide. Times are epoch milliseconds. */
+@Serializable
+data class Programme(
+    val start: Long,
+    val stop: Long,
+    val title: String,
+    val desc: String? = null,
+    val icon: String? = null,
+)
+
+/** Guide kept on the device, keyed by Xtream stream id. */
+@Serializable
+data class GuideCache(
+    val savedAt: Long,
+    val byChannel: Map<Int, List<Programme>>,
+)
+
+/** Stable key for a channel that survives Dispatcharr rebuilding its stream ids (spec F3). */
+val Channel.key: String get() = "$num|$rawName"
+
+/** Preferred tracks for a channel; null means the stream's default (audio) or off (subtitles). */
+data class TrackPref(
+    val audio: String? = null,
+    val text: String? = null,
+)

@@ -139,14 +139,14 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
                 if (saved != null) {
                     TvTile(onClick = { vm.refreshNow() }, selected = true, radius = 8.dp) {
-                        Text("Refresh channels now", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
+                        Text("Refresh channels and guide", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
                     }
                 }
             }
 
             val line = when {
                 status != null -> status!!
-                refreshing -> "Updating channels in the background…"
+                refreshing -> "Updating channels and guide in the background…"
                 error != null -> "Last refresh failed: $error"
                 lastRefresh != null -> "Connected"
                 else -> null

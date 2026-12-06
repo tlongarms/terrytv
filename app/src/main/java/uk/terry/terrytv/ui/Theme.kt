@@ -2,9 +2,16 @@ package uk.terry.terrytv.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import uk.terry.terrytv.R
 import androidx.compose.material3.MaterialTheme as M3Theme
+import androidx.compose.material3.Typography as M3Typography
 import androidx.compose.material3.darkColorScheme as m3Dark
 import androidx.tv.material3.MaterialTheme as TvTheme
+import androidx.tv.material3.Typography as TvTypography
 import androidx.tv.material3.darkColorScheme as tvDark
 
 /** TerryTV colours, taken from the logo: navy ground, bright blue accent. */
@@ -18,11 +25,49 @@ object TT {
     val Track = Color(0xFF24324D)
     val Preview = Color(0xFF131D33)
     val Accent = Color(0xFF1E9BFF)
+    val Star = Color(0xFFF5C451)
     val Text = Color(0xFFE6E6E9)
     val Soft = Color(0xFFB3BCCF)
     val Muted = Color(0xFF9AA4BA)
     val Dim = Color(0xFF7A86A0)
     val Overlay = Color(0xF00A0F1C)
+    val Error = Color(0xFFFF8A80)
+}
+
+val PlexSans = FontFamily(
+    Font(R.font.plex_sans_regular, FontWeight.Normal),
+    Font(R.font.plex_sans_medium, FontWeight.Medium),
+    Font(R.font.plex_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plex_sans_bold, FontWeight.Bold),
+)
+
+val Mono = FontFamily(
+    Font(R.font.plex_mono_regular, FontWeight.Normal),
+    Font(R.font.plex_mono_semibold, FontWeight.SemiBold),
+)
+
+private fun TextStyle.plex() = copy(fontFamily = PlexSans)
+
+private fun tvTypography(): TvTypography {
+    val t = TvTypography()
+    return t.copy(
+        displayLarge = t.displayLarge.plex(), displayMedium = t.displayMedium.plex(), displaySmall = t.displaySmall.plex(),
+        headlineLarge = t.headlineLarge.plex(), headlineMedium = t.headlineMedium.plex(), headlineSmall = t.headlineSmall.plex(),
+        titleLarge = t.titleLarge.plex(), titleMedium = t.titleMedium.plex(), titleSmall = t.titleSmall.plex(),
+        bodyLarge = t.bodyLarge.plex(), bodyMedium = t.bodyMedium.plex(), bodySmall = t.bodySmall.plex(),
+        labelLarge = t.labelLarge.plex(), labelMedium = t.labelMedium.plex(), labelSmall = t.labelSmall.plex(),
+    )
+}
+
+private fun m3Typography(): M3Typography {
+    val t = M3Typography()
+    return t.copy(
+        displayLarge = t.displayLarge.plex(), displayMedium = t.displayMedium.plex(), displaySmall = t.displaySmall.plex(),
+        headlineLarge = t.headlineLarge.plex(), headlineMedium = t.headlineMedium.plex(), headlineSmall = t.headlineSmall.plex(),
+        titleLarge = t.titleLarge.plex(), titleMedium = t.titleMedium.plex(), titleSmall = t.titleSmall.plex(),
+        bodyLarge = t.bodyLarge.plex(), bodyMedium = t.bodyMedium.plex(), bodySmall = t.bodySmall.plex(),
+        labelLarge = t.labelLarge.plex(), labelMedium = t.labelMedium.plex(), labelSmall = t.labelSmall.plex(),
+    )
 }
 
 @Composable
@@ -35,6 +80,7 @@ fun TerryTvTheme(content: @Composable () -> Unit) {
             onSurface = TT.Text,
             onBackground = TT.Text,
         ),
+        typography = m3Typography(),
     ) {
         TvTheme(
             colorScheme = tvDark(
@@ -44,6 +90,7 @@ fun TerryTvTheme(content: @Composable () -> Unit) {
                 onSurface = TT.Text,
                 onBackground = TT.Text,
             ),
+            typography = tvTypography(),
             content = content,
         )
     }

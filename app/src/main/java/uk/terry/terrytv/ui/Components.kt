@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -45,8 +44,10 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-val Mono = FontFamily.Monospace
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 
 /** The TerryTV wordmark: bracket with a play mark, "Terry" in white, "TV" in blue. */
 @Composable
@@ -184,3 +185,38 @@ fun CenterMessage(text: String, modifier: Modifier = Modifier) {
         Text(text, color = TT.Muted, fontSize = 18.sp)
     }
 }
+
+/**
+ * Channel logo from Dispatcharr, cached by Coil. A lettered tile sits behind it,
+ * so channels without a logo (or while it loads) still look tidy.
+ */
+@Composable
+fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier
+            .size(size * 1.6f, size)
+            .clip(shape)
+            .background(TT.Raised),
+        contentAlignment = Alignment.Center,
+    ) {
+        val initials = name.split(" ").filter { it.isNotBlank() }.take(2)
+            .joinToString("") { it.take(1).uppercase() }
+        Text(initials, color = TT.Accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().background(TT.Raised).padding(3.dp),
+            )
+        }
+    }
+}
+
+/** Formats a time as HH:mm in UK style. */
+fun hhmm(ms: Long): String = SimpleDateFormat("HH:mm", Locale.UK).format(Date(ms))
+
+/** Fraction of a programme that has elapsed. */
+fun progressOf(start: Long, stop: Long, now: Long): Float =
+    if (stop <= start) 0f else ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)

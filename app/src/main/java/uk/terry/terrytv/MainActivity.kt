@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun TerryTvApp(vm: AppViewModel) {
     val screen by vm.screen.collectAsState()
+    val toast by vm.toast.collectAsState()
 
     // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
     var digits by remember { mutableStateOf("") }
@@ -106,6 +107,19 @@ fun TerryTvApp(vm: AppViewModel) {
             Screen.Settings -> SettingsScreen(vm)
             Screen.Home -> HomeScreen(vm)
             Screen.Player -> PlayerScreen(vm)
+        }
+
+        toast?.let { msg ->
+            Text(
+                msg,
+                fontSize = 18.sp,
+                color = TT.Text,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 72.dp)
+                    .background(TT.Overlay, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
         }
 
         val shown = when {

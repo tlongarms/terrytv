@@ -10,11 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -43,66 +43,130 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import uk.terry.terrytv.data.Channel
+import uk.terry.terrytv.data.TrackPref
+import uk.terry.terrytv.data.nowNext
+import java.util.Locale
+
+private const val MAX_RETRIES = 3
+
+/** One choice in the audio / subtitle menu (spec R3). */
+private data class TrackChoice(
+    val label: String,
+    val type: Int,
+    val group: Tracks.Group?,
+    val index: Int,
+    val language: String?,
+    val selected: Boolean,
+)
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun PlayerScreen(vm: AppViewModel) {
     val channel by vm.playing.collectAsState()
+    val guide by vm.guide.collectAsState()
+    val now by vm.now.collectAsState()
     val context = LocalContext.current
 
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
-    }
+    val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
     DisposableEffect(Unit) { onDispose { player.release() } }
 
     var error by remember { mutableStateOf<String?>(null) }
+    var retries by remember { mutableIntStateOf(0) }
+    var retryToken by remember { mutableIntStateOf(0) }
     var bannerToken by remember { mutableIntStateOf(0) }
     var bannerVisible by remember { mutableStateOf(true) }
+    var showDetails by remember { mutableStateOf(false) }
     var listOpen by remember { mutableStateOf(false) }
     var listToken by remember { mutableIntStateOf(0) }
+    var menuOpen by remember { mutableStateOf(false) }
     var backArmed by remember { mutableStateOf(false) }
+    var longPressHandled by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var videoInfo by remember { mutableStateOf<String?>(null) }
     val rootFocus = remember { FocusRequester() }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
-                error = "Channel unavailable (${e.errorCodeName})"
+                // Auto-reconnect quietly before showing an error (spec R1).
+                if (retries < MAX_RETRIES) {
+                    retries++
+                    error = null
+                    retryToken++
+                } else {
+                    error = "Channel unavailable (${e.errorCodeName})"
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) error = null
+                if (state == Player.STATE_READY) {
+                    error = null
+                    retries = 0
+                }
+            }
+
+            override fun onTracksChanged(t: Tracks) {
+                tracks = t
+                val f = player.videoFormat
+                videoInfo = if (f == null) null else buildList {
+                    if (f.width > 0) add("${f.width}x${f.height}")
+                    if (f.frameRate > 0) add("${f.frameRate.toInt()} fps")
+                    (f.codecs ?: f.sampleMimeType)?.let { add(it.substringBefore('.')) }
+                    if (f.bitrate > 0) add(String.format(Locale.UK, "%.1f Mbps", f.bitrate / 1_000_000f))
+                }.joinToString("  -  ")
             }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
 
-    // Start the channel whenever it changes, and show the banner (spec P1).
-    LaunchedEffect(channel?.id) {
-        val ch = channel ?: return@LaunchedEffect
-        val url = vm.streamUrl(ch) ?: return@LaunchedEffect
-        error = null
+    fun start(ch: Channel) {
+        val url = vm.streamUrl(ch) ?: return
+        val pref = vm.trackPrefFor(ch)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverrides()
+            .setPreferredAudioLanguage(pref.audio)
+            .setPreferredTextLanguage(pref.text)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, pref.text == null)
+            .build()
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
+    }
+
+    LaunchedEffect(channel?.id) {
+        val ch = channel ?: return@LaunchedEffect
+        error = null
+        retries = 0
+        showDetails = false
+        start(ch)
         bannerToken++
     }
 
-    // Banner hides after 5 seconds.
+    LaunchedEffect(retryToken) {
+        if (retryToken == 0) return@LaunchedEffect
+        delay(3_000)
+        channel?.let { start(it) }
+    }
+
     LaunchedEffect(bannerToken) {
         bannerVisible = true
         delay(5_000)
         bannerVisible = false
+        showDetails = false
     }
 
-    // Side list closes after 8 seconds without input (spec P2).
     LaunchedEffect(listOpen, listToken) {
         if (listOpen) {
             delay(8_000)
@@ -110,7 +174,6 @@ fun PlayerScreen(vm: AppViewModel) {
         }
     }
 
-    // "Back again for Home" window.
     LaunchedEffect(backArmed) {
         if (backArmed) {
             delay(3_000)
@@ -118,12 +181,13 @@ fun PlayerScreen(vm: AppViewModel) {
         }
     }
 
-    LaunchedEffect(listOpen) {
-        if (!listOpen) runCatching { rootFocus.requestFocus() }
+    LaunchedEffect(listOpen, menuOpen) {
+        if (!listOpen && !menuOpen) runCatching { rootFocus.requestFocus() }
     }
 
     BackHandler {
         when {
+            menuOpen -> menuOpen = false
             listOpen -> listOpen = false
             backArmed -> vm.goHome()
             vm.previousChannel() -> backArmed = true
@@ -138,18 +202,31 @@ fun PlayerScreen(vm: AppViewModel) {
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (listOpen) {
-                    listToken++
+                if (listOpen || menuOpen) {
+                    if (ev.type == KeyEventType.KeyDown) listToken++
                     return@onPreviewKeyEvent false
                 }
-                when (ev.nativeKeyEvent.keyCode) {
+                val code = ev.nativeKeyEvent.keyCode
+                val isOk = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER
+                if (isOk) {
+                    // Short press: banner, then stream info. Hold: favourite (spec P1, R2, F1).
+                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount > 0 && !longPressHandled) {
+                        longPressHandled = true
+                        channel?.let { vm.toggleFavourite(it) }
+                    } else if (ev.type == KeyEventType.KeyUp) {
+                        if (longPressHandled) longPressHandled = false
+                        else if (bannerVisible && !showDetails) { showDetails = true; bannerToken++ }
+                        else bannerToken++
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (code) {
                     AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_PAGE_UP -> { vm.zap(+1); true }
                     AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_DOWN -> { vm.zap(-1); true }
                     AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN -> { listOpen = true; true }
-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_INFO -> {
-                        bannerToken++; true
-                    }
+                    AndroidKeyEvent.KEYCODE_INFO -> { showDetails = true; bannerToken++; true }
+                    AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_CAPTIONS -> { menuOpen = true; true }
                     else -> false
                 }
             },
@@ -169,63 +246,116 @@ fun PlayerScreen(vm: AppViewModel) {
         )
 
         val ch = channel
-        if (ch != null && (bannerVisible || error != null || backArmed)) {
+        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0)) {
+            val (nowP, nextP) = guide.nowNext(ch.id, now)
+            val note = when {
+                error != null -> error!!
+                retries > 0 -> "Reconnecting… ($retries of $MAX_RETRIES)"
+                backArmed -> "Press Back again for Home"
+                else -> null
+            }
             InfoBanner(
-                num = ch.num,
-                name = ch.name,
-                note = when {
-                    error != null -> error!!
-                    backArmed -> "Press Back again for Home"
-                    else -> "Guide information arrives in M2"
-                },
+                vm = vm,
+                channel = ch,
+                title = nowP?.title ?: ch.name,
+                times = nowP?.let { "${hhmm(it.start)} - ${hhmm(it.stop)}" },
+                progress = nowP?.let { progressOf(it.start, it.stop, now) },
+                next = nextP?.let { "Next  ${hhmm(it.start)}  ${it.title}" },
+                note = note,
                 isError = error != null,
+                details = if (showDetails) (videoInfo ?: "Stream info not available yet") else null,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
         if (listOpen && ch != null) {
-            ZapList(
-                vm = vm,
-                categoryId = ch.categoryId,
-                currentId = ch.id,
-                onPick = { vm.play(it); listOpen = false },
+            ZapList(vm, vm.playingCategoryId(), ch.id) { vm.play(it); listOpen = false }
+        }
+
+        if (menuOpen && ch != null) {
+            TrackMenu(
+                tracks = tracks,
+                onPick = { choice ->
+                    val b = player.trackSelectionParameters.buildUpon()
+                    if (choice.group == null) {
+                        b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    } else {
+                        b.setTrackTypeDisabled(choice.type, false)
+                        b.setOverrideForType(TrackSelectionOverride(choice.group.mediaTrackGroup, choice.index))
+                    }
+                    player.trackSelectionParameters = b.build()
+                    val old = vm.trackPrefFor(ch)
+                    vm.setTrackPref(
+                        ch,
+                        when {
+                            choice.type == C.TRACK_TYPE_AUDIO -> old.copy(audio = choice.language)
+                            choice.group == null -> old.copy(text = null)
+                            else -> old.copy(text = choice.language ?: "und")
+                        },
+                    )
+                    menuOpen = false
+                },
             )
         }
     }
 }
 
 @Composable
-private fun InfoBanner(num: Int, name: String, note: String, isError: Boolean, modifier: Modifier) {
+private fun InfoBanner(
+    vm: AppViewModel,
+    channel: Channel,
+    title: String,
+    times: String?,
+    progress: Float?,
+    next: String?,
+    note: String?,
+    isError: Boolean,
+    details: String?,
+    modifier: Modifier,
+) {
     Row(
         modifier
             .padding(32.dp)
             .fillMaxWidth()
-            .height(140.dp)
             .background(TT.Overlay, RoundedCornerShape(12.dp))
             .padding(horizontal = 28.dp, vertical = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(28.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        Box(
-            Modifier.size(96.dp).background(TT.Raised, RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("$num", fontFamily = Mono, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChannelLogo(vm.logoUrl(channel), channel.name, 56.dp)
+            Text("${channel.num}", fontFamily = Mono, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(name, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(note, fontSize = 15.sp, color = if (isError) Color(0xFFFF8A80) else TT.Muted)
+            Text(
+                channel.name.uppercase() + if (vm.isFavourite(channel)) "  ★" else "",
+                color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
+            )
+            Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (times != null && progress != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(times, fontFamily = Mono, fontSize = 14.sp, color = TT.Soft)
+                    Spacer(Modifier.width(14.dp))
+                    ProgressTrack(progress, TT.Accent, Modifier.weight(1f))
+                }
+            }
+            if (next != null) Text(next, fontSize = 14.sp, color = TT.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (details != null) Text(details, fontFamily = Mono, fontSize = 13.sp, color = TT.Soft)
+            if (note != null) Text(note, fontSize = 15.sp, color = if (isError) TT.Error else TT.Accent)
         }
-        Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.width(210.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Up / Down  Channel list", fontSize = 13.sp, color = TT.Muted)
-            Text("Ch + / -  Zap", fontSize = 13.sp, color = TT.Muted)
+            Text("OK again  Stream info", fontSize = 13.sp, color = TT.Muted)
+            Text("Menu  Audio and subtitles", fontSize = 13.sp, color = TT.Muted)
             Text("Back  Last channel", fontSize = 13.sp, color = TT.Muted)
         }
     }
 }
 
 @Composable
-private fun ZapList(vm: AppViewModel, categoryId: String, currentId: Int, onPick: (uk.terry.terrytv.data.Channel) -> Unit) {
+private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPick: (Channel) -> Unit) {
+    val guide by vm.guide.collectAsState()
+    val now by vm.now.collectAsState()
     val list = remember(categoryId) { vm.channelsFor(categoryId) }
     val startIndex = list.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (startIndex - 2).coerceAtLeast(0))
@@ -235,12 +365,13 @@ private fun ZapList(vm: AppViewModel, categoryId: String, currentId: Int, onPick
         state = state,
         modifier = Modifier
             .padding(32.dp)
-            .width(380.dp)
-            .fillMaxSize()
+            .width(420.dp)
+            .fillMaxHeight()
             .background(TT.Overlay, RoundedCornerShape(10.dp))
             .padding(vertical = 12.dp),
     ) {
         itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+            val (nowP, _) = guide.nowNext(c.id, now)
             TvTile(
                 onClick = { onPick(c) },
                 radius = 0.dp,
@@ -249,9 +380,14 @@ private fun ZapList(vm: AppViewModel, categoryId: String, currentId: Int, onPick
                     .fillMaxWidth()
                     .then(if (i == startIndex) Modifier.focusRequester(currentFocus) else Modifier),
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${c.num}", fontFamily = Mono, color = TT.Soft, fontSize = 15.sp, modifier = Modifier.width(56.dp))
-                    Text(c.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChannelLogo(vm.logoUrl(c), c.name, 28.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("${c.num}", fontFamily = Mono, color = TT.Soft, fontSize = 14.sp, modifier = Modifier.width(44.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(c.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(nowP?.title ?: "No guide data", color = TT.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -260,5 +396,59 @@ private fun ZapList(vm: AppViewModel, categoryId: String, currentId: Int, onPick
     LaunchedEffect(Unit) {
         delay(100)
         runCatching { currentFocus.requestFocus() }
+    }
+}
+
+/** Audio and subtitle choices from the stream (spec R3). */
+@Composable
+private fun TrackMenu(tracks: Tracks, onPick: (TrackChoice) -> Unit) {
+    val choices = remember(tracks) {
+        val out = mutableListOf<TrackChoice>()
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+            if (type == C.TRACK_TYPE_TEXT) {
+                out += TrackChoice("Subtitles off", type, null, 0, null, false)
+            }
+            tracks.groups.filter { it.type == type }.forEach { g ->
+                for (i in 0 until g.length) {
+                    if (!g.isTrackSupported(i)) continue
+                    val f = g.getTrackFormat(i)
+                    val lang = f.language
+                    val name = f.label ?: lang?.let { Locale(it).displayLanguage.ifBlank { it } } ?: "Track ${i + 1}"
+                    val prefix = if (type == C.TRACK_TYPE_AUDIO) "Audio" else "Subtitles"
+                    out += TrackChoice("$prefix: $name", type, g, i, lang, g.isTrackSelected(i))
+                }
+            }
+        }
+        out
+    }
+    val firstFocus = remember { FocusRequester() }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        LazyColumn(
+            Modifier
+                .padding(32.dp)
+                .width(380.dp)
+                .background(TT.Overlay, RoundedCornerShape(10.dp))
+                .padding(vertical = 12.dp),
+        ) {
+            itemsIndexed(choices) { i, c ->
+                TvTile(
+                    onClick = { onPick(c) },
+                    radius = 0.dp,
+                    selected = c.selected,
+                    modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier),
+                ) {
+                    Text(
+                        (if (c.selected) "✓  " else "    ") + c.label,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        delay(100)
+        runCatching { firstFocus.requestFocus() }
     }
 }

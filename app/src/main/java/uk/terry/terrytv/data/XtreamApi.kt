@@ -66,6 +66,33 @@ class XtreamApi(
         }.sortedWith(compareBy<Channel> { it.num }.thenBy { it.name })
     }
 
+    /**
+     * Streams the XMLTV guide to [block] without loading it all into memory.
+     * Runs on the IO dispatcher; the response is closed afterwards.
+     */
+    suspend fun <T> withXmltv(cfg: ServerConfig, block: (java.io.InputStream) -> T): T = withContext(Dispatchers.IO) {
+        val url = "${cfg.base}/xmltv.php".toHttpUrl().newBuilder()
+            .addQueryParameter("username", cfg.user)
+            .addQueryParameter("password", cfg.pass)
+            .build()
+        val guideClient = client.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url(url).header("User-Agent", "TerryTV/0.2").build()
+        guideClient.newCall(request).execute().use { resp ->
+            if (resp.code == 401 || resp.code == 403) throw IOException("Wrong username or XC password")
+            if (!resp.isSuccessful) throw IOException("Guide download failed (HTTP ${resp.code})")
+            val body = resp.body ?: throw IOException("Empty guide from server")
+            block(body.byteStream())
+        }
+    }
+
+    /** Logo URLs may come back relative to the server; make them absolute. */
+    fun absoluteUrl(cfg: ServerConfig, url: String?): String? = when {
+        url.isNullOrBlank() -> null
+        url.startsWith("http://") || url.startsWith("https://") -> url
+        url.startsWith("/") -> cfg.base + url
+        else -> "${cfg.base}/$url"
+    }
+
     fun streamUrl(cfg: ServerConfig, streamId: Int): String =
         "${cfg.base}/live/${Uri.encode(cfg.user)}/${Uri.encode(cfg.pass)}/$streamId.ts"
 
