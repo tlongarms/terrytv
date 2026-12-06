@@ -170,6 +170,36 @@ fun PlayerScreen(vm: AppViewModel) {
         bannerToken++
     }
 
+    // Freeze watchdog (Smooth playback only, v0.4.1). Catches the freezes that never raise an
+    // error: picture stuck while "playing", or loading that never finishes. Restarts the stream
+    // through the normal reconnect path, which also drops to a lower quality if it keeps failing.
+    LaunchedEffect(player, smoothSecs) {
+        if (smoothSecs <= 0) return@LaunchedEffect
+        var lastPos = -1L
+        var stuckSince = 0L
+        while (true) {
+            delay(1_000)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val pos = player.currentPosition
+            val ready = player.playbackState == Player.STATE_READY && player.playWhenReady
+            val loading = player.playbackState == Player.STATE_BUFFERING
+            val stuck = (ready && pos == lastPos) || loading
+            lastPos = pos
+            if (!stuck) { stuckSince = 0L; continue }
+            if (stuckSince == 0L) stuckSince = now
+            // Allow the first cushion to fill; after that, 6 s frozen or 10 s loading is a freeze.
+            val limit = if (loading) smoothSecs * 1000L + 10_000L else 6_000L
+            if (now - stuckSince > limit && error == null) {
+                stuckSince = 0L
+                lastPos = -1L
+                player.playerError ?: run {
+                    if (retries < MAX_RETRIES) { retries++; retryToken++ }
+                    else if (vm.fallbackVariant()) retries = 0
+                }
+            }
+        }
+    }
+
     LaunchedEffect(retryToken) {
         if (retryToken == 0) return@LaunchedEffect
         delay(3_000)
