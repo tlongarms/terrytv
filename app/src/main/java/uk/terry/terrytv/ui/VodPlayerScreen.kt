@@ -87,6 +87,8 @@ fun VodPlayerScreen(vm: AppViewModel) {
         }
     }
 
+    StopWhenInBackground(player, live = false)
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {

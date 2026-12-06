@@ -297,3 +297,26 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
         Clock()
     }
 }
+
+/**
+ * Stops a player when TerryTV goes into the background (Home button, another app) and starts it
+ * again on return. Live streams restart at the live edge; films carry on from where they were.
+ */
+@Composable
+fun StopWhenInBackground(player: androidx.media3.common.Player, live: Boolean) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner, player) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> if (live) player.stop() else player.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    if (live && player.currentMediaItem != null) player.prepare()
+                    player.playWhenReady = true
+                }
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+}

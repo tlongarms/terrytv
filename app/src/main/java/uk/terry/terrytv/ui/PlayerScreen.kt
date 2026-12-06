@@ -90,6 +90,7 @@ fun PlayerScreen(vm: AppViewModel) {
     val smoothSecs = remember(channel?.id, smoothMap) { vm.smoothFor(channel) }
     val player = remember(smoothSecs) { SmoothPlayback.buildPlayer(context, smoothSecs) }
     DisposableEffect(player) { onDispose { player.release() } }
+    StopWhenInBackground(player, live = true)
     var bufferingNow by remember { mutableStateOf(false) }
 
     var error by remember { mutableStateOf<String?>(null) }

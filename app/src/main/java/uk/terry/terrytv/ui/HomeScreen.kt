@@ -256,11 +256,11 @@ private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: L
     val context = LocalContext.current
     val preview = remember {
         ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            playWhenReady = true
+            playWhenReady = true // with sound (v0.4.1); it starts after 1 s on a channel, so scrolling stays quiet
         }
     }
     DisposableEffect(Unit) { onDispose { preview.release() } }
+    StopWhenInBackground(preview, live = true)
 
     LaunchedEffect(channel?.id) {
         preview.stop() // only one stream at a time
