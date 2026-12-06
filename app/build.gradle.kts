@@ -29,6 +29,7 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.4.0"
+        manifestPlaceholders["appLabel"] = "TerryTV"
         buildConfigField("String", "PRESET_SERVER", "\"\"")
         buildConfigField("String", "PRESET_USER", "\"\"")
         buildConfigField("String", "PRESET_PASS", "\"\"")
@@ -55,6 +56,9 @@ android {
         // "family": same app, but the server and login from preset.properties are filled in on first start.
         create("family") {
             initWith(getByName("debug"))
+            // Its own app id and name, so it installs alongside the normal TerryTV instead of replacing it.
+            applicationIdSuffix = ".family"
+            manifestPlaceholders["appLabel"] = presetProps.getProperty("label", "TerryTV Family")
             matchingFallbacks += listOf("debug")
             signingConfig = signingConfigs.getByName("terrytv")
             buildConfigField("String", "PRESET_SERVER", javaString(presetProps.getProperty("server")))

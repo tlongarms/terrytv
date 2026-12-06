@@ -3,3 +3,5 @@
 server=http://paulphoenix.uk
 user=
 pass=
+# Optional: the name shown on the TV (default "TerryTV Family")
+# label=TerryTV
