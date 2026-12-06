@@ -1,6 +1,7 @@
 package uk.terry.terrytv.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -24,6 +25,71 @@ class SettingsStore(private val context: Context) {
         val favourites = stringPreferencesKey("favourites")
         val recents = stringPreferencesKey("recents")
         val trackPrefs = stringPreferencesKey("track_prefs")
+        val qualityPrefs = stringPreferencesKey("quality_prefs")
+        val hiddenCategories = stringPreferencesKey("hidden_categories")
+        val categoryOrder = stringPreferencesKey("category_order")
+        val startOnLast = booleanPreferencesKey("start_on_last")
+        val reminders = stringPreferencesKey("reminders")
+    }
+
+    /** Per channel key: the quality the user picked, for example "SD" (v0.3 merged duplicates). */
+    val qualityPrefs: Flow<Map<String, String>> = context.dataStore.data.map { p ->
+        split(p[Keys.qualityPrefs]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            if (parts.size == 2) parts[0] to parts[1] else null
+        }.toMap()
+    }
+
+    /** Category ids hidden in TerryTV only; Dispatcharr is untouched (v0.3). */
+    val hiddenCategories: Flow<Set<String>> = context.dataStore.data.map { split(it[Keys.hiddenCategories]).toSet() }
+
+    /** Category ids in the user's order; categories not listed follow in Dispatcharr order. */
+    val categoryOrder: Flow<List<String>> = context.dataStore.data.map { split(it[Keys.categoryOrder]) }
+
+    val startOnLast: Flow<Boolean> = context.dataStore.data.map { it[Keys.startOnLast] ?: false }
+
+    /** Reminders as "streamId|start|title|channelName". */
+    val reminders: Flow<List<Reminder>> = context.dataStore.data.map { p ->
+        split(p[Keys.reminders]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            if (parts.size == 4) {
+                val id = parts[0].toIntOrNull()
+                val start = parts[1].toLongOrNull()
+                if (id != null && start != null) Reminder(id, start, parts[2], parts[3]) else null
+            } else null
+        }
+    }
+
+    suspend fun setQualityPref(key: String, quality: String?) {
+        context.dataStore.edit { p ->
+            val map = split(p[Keys.qualityPrefs]).associate { line ->
+                val i = line.indexOf(SEP_FIELD)
+                (if (i > 0) line.substring(0, i) else line) to line
+            }.toMutableMap()
+            if (quality == null) map.remove(key) else map[key] = key + SEP_FIELD + quality
+            p[Keys.qualityPrefs] = map.values.joinToString(SEP_LINE)
+        }
+    }
+
+    suspend fun setHiddenCategories(ids: Set<String>) {
+        context.dataStore.edit { it[Keys.hiddenCategories] = ids.joinToString(SEP_LINE) }
+    }
+
+    suspend fun setCategoryOrder(ids: List<String>) {
+        context.dataStore.edit { it[Keys.categoryOrder] = ids.joinToString(SEP_LINE) }
+    }
+
+    suspend fun setStartOnLast(on: Boolean) {
+        context.dataStore.edit { it[Keys.startOnLast] = on }
+    }
+
+    suspend fun setReminders(list: List<Reminder>) {
+        context.dataStore.edit { p ->
+            p[Keys.reminders] = list.joinToString(SEP_LINE) {
+                listOf(it.streamId.toString(), it.start.toString(), it.title.replace(SEP_LINE, " "), it.channelName.replace(SEP_LINE, " "))
+                    .joinToString(SEP_FIELD)
+            }
+        }
     }
 
     /** Favourite channel keys, in the user's order (spec F1, F2). */

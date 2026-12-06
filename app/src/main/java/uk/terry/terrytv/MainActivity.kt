@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import uk.terry.terrytv.ui.AppViewModel
+import uk.terry.terrytv.ui.GuideScreen
 import uk.terry.terrytv.ui.HomeScreen
+import uk.terry.terrytv.ui.hhmm
 import uk.terry.terrytv.ui.Mono
 import uk.terry.terrytv.ui.PlayerScreen
 import uk.terry.terrytv.ui.Screen
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
 fun TerryTvApp(vm: AppViewModel) {
     val screen by vm.screen.collectAsState()
     val toast by vm.toast.collectAsState()
+    val reminder by vm.dueReminder.collectAsState()
 
     // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
     var digits by remember { mutableStateOf("") }
@@ -90,6 +93,19 @@ fun TerryTvApp(vm: AppViewModel) {
                     else -> null
                 }
                 when {
+                    // A reminder banner is showing: OK watches it, Back dismisses (spec G3).
+                    reminder != null && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> {
+                        vm.watchReminder()
+                        true
+                    }
+                    reminder != null && code == AndroidKeyEvent.KEYCODE_BACK -> {
+                        vm.dismissReminder()
+                        true
+                    }
+                    screen == Screen.Home && code == AndroidKeyEvent.KEYCODE_MENU -> {
+                        vm.openGuide()
+                        true
+                    }
                     digit != null -> {
                         if (digits.length < 4) digits += digit
                         true
@@ -106,6 +122,7 @@ fun TerryTvApp(vm: AppViewModel) {
             Screen.Loading -> Unit
             Screen.Settings -> SettingsScreen(vm)
             Screen.Home -> HomeScreen(vm)
+            Screen.Guide -> GuideScreen(vm)
             Screen.Player -> PlayerScreen(vm)
         }
 
@@ -119,6 +136,20 @@ fun TerryTvApp(vm: AppViewModel) {
                     .padding(top = 72.dp)
                     .background(TT.Overlay, RoundedCornerShape(10.dp))
                     .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
+
+        reminder?.let { r ->
+            Text(
+                "Starting now: ${r.title} on ${r.channelName} (${hhmm(r.start)})   OK to watch   Back to dismiss",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TT.Text,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 36.dp)
+                    .background(TT.CardFocus, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
             )
         }
 

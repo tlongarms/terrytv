@@ -87,3 +87,21 @@ data class TrackPref(
     val audio: String? = null,
     val text: String? = null,
 )
+
+/** A programme the user asked to be reminded about (spec G3). */
+data class Reminder(
+    val streamId: Int,
+    val start: Long,
+    val title: String,
+    val channelName: String,
+)
+
+/** Higher is better: used to pick the best of duplicate channels. */
+val Channel.qualityRank: Int
+    get() = when (quality) {
+        "4K" -> 4
+        "FHD" -> 3
+        "HD" -> 2
+        "SD" -> 1
+        else -> 0
+    }

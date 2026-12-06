@@ -69,12 +69,15 @@ private data class TrackChoice(
     val index: Int,
     val language: String?,
     val selected: Boolean,
+    /** Set for a quality choice: the version of the channel to switch to (v0.3). */
+    val variant: Channel? = null,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun PlayerScreen(vm: AppViewModel) {
     val channel by vm.playing.collectAsState()
+    val variant by vm.playingVariant.collectAsState()
     val guide by vm.guide.collectAsState()
     val now by vm.now.collectAsState()
     val context = LocalContext.current
@@ -105,6 +108,10 @@ fun PlayerScreen(vm: AppViewModel) {
                     retries++
                     error = null
                     retryToken++
+                } else if (vm.fallbackVariant()) {
+                    // Best version keeps failing: drop to the next quality down (v0.3).
+                    retries = 0
+                    error = null
                 } else {
                     error = "Channel unavailable (${e.errorCodeName})"
                 }
@@ -132,9 +139,9 @@ fun PlayerScreen(vm: AppViewModel) {
         onDispose { player.removeListener(listener) }
     }
 
-    fun start(ch: Channel) {
-        val url = vm.streamUrl(ch) ?: return
-        val pref = vm.trackPrefFor(ch)
+    fun start(v: Channel) {
+        val url = vm.streamUrl(v) ?: return
+        val pref = vm.trackPrefFor(channel ?: v)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
             .setPreferredAudioLanguage(pref.audio)
@@ -145,19 +152,19 @@ fun PlayerScreen(vm: AppViewModel) {
         player.prepare()
     }
 
-    LaunchedEffect(channel?.id) {
-        val ch = channel ?: return@LaunchedEffect
+    LaunchedEffect(variant?.id) {
+        val v = variant ?: return@LaunchedEffect
         error = null
         retries = 0
         showDetails = false
-        start(ch)
+        start(v)
         bannerToken++
     }
 
     LaunchedEffect(retryToken) {
         if (retryToken == 0) return@LaunchedEffect
         delay(3_000)
-        channel?.let { start(it) }
+        variant?.let { start(it) }
     }
 
     LaunchedEffect(bannerToken) {
@@ -247,7 +254,7 @@ fun PlayerScreen(vm: AppViewModel) {
 
         val ch = channel
         if (ch != null && (bannerVisible || error != null || backArmed || retries > 0)) {
-            val (nowP, nextP) = guide.nowNext(ch.id, now)
+            val (nowP, nextP) = remember(ch.id, now, guide) { vm.nowNextOf(ch, now) }
             val note = when {
                 error != null -> error!!
                 retries > 0 -> "Reconnecting… ($retries of $MAX_RETRIES)"
@@ -275,7 +282,14 @@ fun PlayerScreen(vm: AppViewModel) {
         if (menuOpen && ch != null) {
             TrackMenu(
                 tracks = tracks,
+                qualities = vm.variantsOf(ch).let { list -> if (list.size > 1) list else emptyList() },
+                currentVariantId = variant?.id,
                 onPick = { choice ->
+                    if (choice.variant != null) {
+                        vm.chooseVariant(choice.variant)
+                        menuOpen = false
+                        return@TrackMenu
+                    }
                     val b = player.trackSelectionParameters.buildUpon()
                     if (choice.group == null) {
                         b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -333,7 +347,7 @@ private fun InfoBanner(
                     color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
                 )
                 Spacer(Modifier.width(8.dp))
-                QualityBadge(channel.quality)
+                QualityBadge(vm.playingVariant.value?.quality ?: channel.quality)
             }
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (times != null && progress != null) {
@@ -350,7 +364,7 @@ private fun InfoBanner(
         Column(Modifier.width(210.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Up / Down  Channel list", fontSize = 13.sp, color = TT.Muted)
             Text("OK again  Stream info", fontSize = 13.sp, color = TT.Muted)
-            Text("Menu  Audio and subtitles", fontSize = 13.sp, color = TT.Muted)
+            Text("Menu  Quality, audio, subtitles", fontSize = 13.sp, color = TT.Muted)
             Text("Back  Last channel", fontSize = 13.sp, color = TT.Muted)
         }
     }
@@ -375,7 +389,7 @@ private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPic
             .padding(vertical = 12.dp),
     ) {
         itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
-            val (nowP, _) = guide.nowNext(c.id, now)
+            val (nowP, _) = remember(c.id, now, guide) { vm.nowNextOf(c, now) }
             TvTile(
                 onClick = { onPick(c) },
                 radius = 0.dp,
@@ -409,9 +423,13 @@ private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPic
 
 /** Audio and subtitle choices from the stream (spec R3). */
 @Composable
-private fun TrackMenu(tracks: Tracks, onPick: (TrackChoice) -> Unit) {
-    val choices = remember(tracks) {
+private fun TrackMenu(tracks: Tracks, qualities: List<Channel>, currentVariantId: Int?, onPick: (TrackChoice) -> Unit) {
+    val choices = remember(tracks, qualities, currentVariantId) {
         val out = mutableListOf<TrackChoice>()
+        qualities.forEachIndexed { i, v ->
+            val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (if (i == 0) " (best)" else "")
+            out += TrackChoice(label, -1, null, 0, null, v.id == currentVariantId, variant = v)
+        }
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             if (type == C.TRACK_TYPE_TEXT) {
                 out += TrackChoice("Subtitles off", type, null, 0, null, false)

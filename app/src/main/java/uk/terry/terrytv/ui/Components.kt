@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Glow
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
@@ -119,6 +121,10 @@ fun TvTile(
     selected: Boolean = false,
     radius: Dp = 6.dp,
     onLongClick: (() -> Unit)? = null,
+    selectedColor: Color = TT.Raised,
+    restColor: Color = Color.Transparent,
+    focusedColor: Color = TT.Focus,
+    glow: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
@@ -128,9 +134,9 @@ fun TvTile(
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) TT.Raised else Color.Transparent,
+            containerColor = if (selected) selectedColor else restColor,
             contentColor = TT.Text,
-            focusedContainerColor = TT.Focus,
+            focusedContainerColor = focusedColor,
             focusedContentColor = Color.White,
             pressedContainerColor = TT.Focus,
             pressedContentColor = Color.White,
@@ -139,6 +145,7 @@ fun TvTile(
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(BorderStroke(2.dp, TT.Accent), shape = shape),
         ),
+        glow = if (glow) ClickableSurfaceDefaults.glow(focusedGlow = Glow(TT.Accent.copy(alpha = 0.45f), 14.dp)) else ClickableSurfaceDefaults.glow(),
         content = content,
     )
 }
@@ -198,18 +205,19 @@ fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modif
         modifier
             .size(size * 1.6f, size)
             .clip(shape)
-            .background(TT.Raised),
+            .background(Color.White),
         contentAlignment = Alignment.Center,
     ) {
-        val initials = name.split(" ").filter { it.isNotBlank() }.take(2)
+        // Logos are designed for light backgrounds, so they sit on white tiles (v0.3).
+        val initials = name.split(" ").filter { it.isNotBlank() }.take(3)
             .joinToString("") { it.take(1).uppercase() }
-        Text(initials, color = TT.Accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
+        Text(initials, color = TT.Navy, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.32f).sp)
         if (url != null) {
             AsyncImage(
                 model = url,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().background(TT.Raised).padding(3.dp),
+                modifier = Modifier.fillMaxSize().padding(3.dp),
             )
         }
     }
@@ -237,5 +245,50 @@ fun QualityBadge(quality: String?, modifier: Modifier = Modifier) {
             .padding(horizontal = 5.dp, vertical = 1.dp),
     ) {
         Text(quality, color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+    }
+}
+
+enum class Tab { Channels, Guide, Favourites, Settings }
+
+/** Shared top bar: logo, pill tabs, refresh status and clock (v0.3). */
+@Composable
+fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
+    val refreshing by vm.refreshing.collectAsState()
+    val lastRefresh by vm.lastRefreshAt.collectAsState()
+    val error by vm.lastError.collectAsState()
+    Row(
+        modifier.fillMaxWidth().height(44.dp).padding(horizontal = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Logo()
+        androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp))
+        Tab.entries.forEach { tab ->
+            val isActive = tab == active
+            TvTile(
+                onClick = {
+                    when (tab) {
+                        Tab.Channels -> vm.goHome()
+                        Tab.Guide -> vm.openGuide()
+                        Tab.Favourites -> vm.openFavourites()
+                        Tab.Settings -> vm.openSettings()
+                    }
+                },
+                selected = isActive,
+                selectedColor = Color.White,
+                radius = 999.dp,
+            ) {
+                Text(
+                    tab.name,
+                    color = if (isActive) TT.Bg else TT.Soft,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        RefreshStatus(refreshing, lastRefresh, error)
+        androidx.compose.foundation.layout.Spacer(Modifier.size(18.dp))
+        Clock()
     }
 }

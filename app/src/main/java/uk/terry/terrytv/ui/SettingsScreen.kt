@@ -2,6 +2,7 @@
 
 package uk.terry.terrytv.ui
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,10 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -26,6 +28,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -37,13 +43,16 @@ import kotlinx.coroutines.launch
 import uk.terry.terrytv.data.ServerConfig
 import androidx.compose.material3.Text as M3Text
 
-/** Settings > Server (spec S1, S2). Only the Dispatcharr connection; the provider is never configured here. */
+/** Settings: Server (S1, S2), Playback (S4), Categories (S3 hide and reorder, display only). */
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val saved by vm.config.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val lastRefresh by vm.lastRefreshAt.collectAsState()
     val error by vm.lastError.collectAsState()
+    val startOnLast by vm.startOnLast.collectAsState()
+    val allCategories by vm.allCategories.collectAsState()
+    val hidden by vm.hiddenCategories.collectAsState()
     val scope = rememberCoroutineScope()
 
     var server by remember { mutableStateOf(saved?.server ?: "http://192.168.1.3:9191") }
@@ -51,8 +60,11 @@ fun SettingsScreen(vm: AppViewModel) {
     var pass by remember { mutableStateOf(saved?.pass ?: "") }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var movingCat by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = saved != null) { vm.goHome() }
+    BackHandler(enabled = saved != null) {
+        if (movingCat != null) movingCat = null else vm.goHome()
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = TT.Text,
@@ -62,96 +74,167 @@ fun SettingsScreen(vm: AppViewModel) {
         focusedLabelColor = TT.Accent,
         unfocusedLabelColor = TT.Muted,
         cursorColor = TT.Accent,
-        focusedContainerColor = TT.Raised,
-        unfocusedContainerColor = TT.Header,
+        focusedContainerColor = TT.CardFocus,
+        unfocusedContainerColor = TT.Card,
     )
 
     Column(Modifier.fillMaxSize().background(TT.Bg)) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).background(TT.Header).padding(horizontal = 28.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Logo()
-            Spacer(Modifier.width(28.dp))
-            Text("Settings", color = TT.Accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Spacer(Modifier.weight(1f))
-            Clock()
-        }
+        AppHeader(vm, Tab.Settings)
 
-        Column(
-            Modifier.padding(horizontal = 48.dp, vertical = 36.dp).widthIn(max = 760.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Server", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = TT.Text)
-            Text(
-                "Your Dispatcharr server and a Dispatcharr user with an XC password. " +
-                    "The provider is managed in Dispatcharr, so this never changes when the provider moves.",
-                fontSize = 15.sp,
-                color = TT.Muted,
-            )
-            OutlinedTextField(
-                value = server,
-                onValueChange = { server = it },
-                label = { M3Text("Server address") },
-                singleLine = true,
-                colors = fieldColors,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            item { SectionTitle("Server", "Your Dispatcharr server and a Dispatcharr user with an XC password. The provider is managed in Dispatcharr.") }
+            item {
                 OutlinedTextField(
-                    value = user,
-                    onValueChange = { user = it },
-                    label = { M3Text("Username") },
+                    value = server,
+                    onValueChange = { server = it },
+                    label = { M3Text("Server address") },
                     singleLine = true,
                     colors = fieldColors,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = pass,
-                    onValueChange = { pass = it },
-                    label = { M3Text("XC password") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                 )
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvTile(
-                    onClick = {
-                        if (!busy) {
-                            busy = true
-                            status = "Testing connection…"
-                            scope.launch {
-                                val result = vm.testAndSave(ServerConfig(server, user, pass))
-                                status = result.message
-                                busy = false
-                            }
-                        }
-                    },
-                    selected = true,
-                    radius = 8.dp,
-                ) {
-                    Text("Test and save", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
+            item {
+                Row(Modifier.widthIn(max = 640.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    OutlinedTextField(
+                        value = user,
+                        onValueChange = { user = it },
+                        label = { M3Text("Username") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it },
+                        label = { M3Text("XC password") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                if (saved != null) {
-                    TvTile(onClick = { vm.refreshNow() }, selected = true, radius = 8.dp) {
-                        Text("Refresh channels and guide", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvTile(
+                        onClick = {
+                            if (!busy) {
+                                busy = true
+                                status = "Testing connection…"
+                                scope.launch {
+                                    status = vm.testAndSave(ServerConfig(server, user, pass)).message
+                                    busy = false
+                                }
+                            }
+                        },
+                        selected = true,
+                        selectedColor = Color.White,
+                        radius = 8.dp,
+                    ) {
+                        Text("Test and save", color = TT.Bg, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
+                    if (saved != null) {
+                        TvTile(onClick = { vm.refreshNow() }, selected = true, selectedColor = TT.Card, radius = 8.dp) {
+                            Text("Refresh channels and guide", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                    }
+                    val line = when {
+                        status != null -> status!!
+                        refreshing -> "Updating in the background…"
+                        error != null -> "Last refresh failed: $error"
+                        lastRefresh != null -> "Connected"
+                        else -> null
+                    }
+                    if (line != null) Text(line, fontSize = 12.sp, color = TT.Soft, modifier = Modifier.padding(start = 6.dp))
+                }
+            }
+
+            item { SectionTitle("Playback", null) }
+            item {
+                TvTile(onClick = { vm.setStartOnLast(!startOnLast) }, selected = true, selectedColor = TT.Card, radius = 8.dp, modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Start on last channel", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Open TerryTV straight into what you were watching", color = TT.Muted, fontSize = 11.sp)
+                        }
+                        Toggle(startOnLast)
                     }
                 }
             }
 
-            val line = when {
-                status != null -> status!!
-                refreshing -> "Updating channels and guide in the background…"
-                error != null -> "Last refresh failed: $error"
-                lastRefresh != null -> "Connected"
-                else -> null
+            item {
+                SectionTitle(
+                    "Categories",
+                    "OK shows or hides a category in TerryTV only; Dispatcharr, Plex and other devices are not affected. " +
+                        "Right starts moving a category, Up / Down places it, OK drops it. Channel numbers still work for hidden channels.",
+                )
             }
-            if (line != null) Text(line, fontSize = 15.sp, color = TT.Soft)
+            items(allCategories, key = { it.id }) { cat ->
+                val isHidden = cat.id in hidden
+                val isMoving = movingCat == cat.id
+                TvTile(
+                    onClick = { if (isMoving) movingCat = null else vm.toggleCategoryHidden(cat.id) },
+                    selected = true,
+                    selectedColor = if (isMoving) TT.CardFocus else TT.Card,
+                    radius = 8.dp,
+                    modifier = Modifier
+                        .widthIn(max = 640.dp)
+                        .fillMaxWidth()
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (ev.nativeKeyEvent.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { movingCat = if (isMoving) null else cat.id; true }
+                                AndroidKeyEvent.KEYCODE_DPAD_UP -> if (isMoving) { vm.moveCategory(cat.id, -1); true } else false
+                                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (isMoving) { vm.moveCategory(cat.id, +1); true } else false
+                                else -> false
+                            }
+                        },
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            cat.name,
+                            color = if (isHidden) TT.Dim else TT.Text,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${cat.count} channels", color = TT.Muted, fontSize = 11.sp)
+                        Spacer(Modifier.width(14.dp))
+                        when {
+                            isMoving -> Text("MOVING", color = TT.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            else -> Toggle(!isHidden)
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.width(1.dp).padding(bottom = 24.dp)) }
         }
     }
+}
+
+@Composable
+private fun SectionTitle(title: String, help: String?) {
+    Column(Modifier.padding(top = 14.dp, bottom = 2.dp).widthIn(max = 760.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        if (help != null) Text(help, fontSize = 12.sp, color = TT.Muted, lineHeight = 17.sp)
+    }
+}
+
+/** A small on/off pill. */
+@Composable
+private fun Toggle(on: Boolean) {
+    Text(
+        if (on) "ON" else "OFF",
+        color = if (on) Color.White else TT.Dim,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .background(if (on) TT.Accent else TT.Track, androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    )
 }

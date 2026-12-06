@@ -19,13 +19,18 @@ import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.ChannelRepository
 import uk.terry.terrytv.data.GuideCache
 import uk.terry.terrytv.data.GuideRepository
+import uk.terry.terrytv.data.Programme
+import uk.terry.terrytv.data.Reminder
 import uk.terry.terrytv.data.ServerConfig
 import uk.terry.terrytv.data.SettingsStore
 import uk.terry.terrytv.data.TrackPref
 import uk.terry.terrytv.data.XtreamApi
 import uk.terry.terrytv.data.key
+import uk.terry.terrytv.data.nowNext
+import uk.terry.terrytv.data.qualityRank
+import uk.terry.terrytv.data.upcoming
 
-enum class Screen { Loading, Settings, Home, Player }
+enum class Screen { Loading, Settings, Home, Guide, Player }
 
 const val CAT_FAVOURITES = "__favourites"
 const val CAT_RECENT = "__recent"
@@ -53,7 +58,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val guide: StateFlow<GuideCache?> = guideRepo.guide
 
-    /** Ticks every 30 s so now/next and progress bars move on. */
+    /** Ticks every 30 s so now/next, progress bars and reminders move on. */
     private val _now = MutableStateFlow(System.currentTimeMillis())
     val now: StateFlow<Long> = _now.asStateFlow()
 
@@ -63,22 +68,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val trackPrefs: StateFlow<Map<String, TrackPref>> = settings.trackPrefs
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-
-    private val allChannels: StateFlow<List<Channel>> = repo.data.map { it?.channels.orEmpty() }
+    private val qualityPrefs: StateFlow<Map<String, String>> = settings.qualityPrefs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val hiddenCategories: StateFlow<Set<String>> = settings.hiddenCategories
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    private val categoryOrder: StateFlow<List<String>> = settings.categoryOrder
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val startOnLast: StateFlow<Boolean> = settings.startOnLast
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val reminders: StateFlow<List<Reminder>> = settings.reminders
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Favourites and Recent first, then Dispatcharr categories that have channels (spec H1, F1, R4). */
-    val categories: StateFlow<List<CategoryRow>> = combine(repo.data, favourites, recents) { d, favs, recs ->
+    /**
+     * Duplicate channels merged (v0.3): channels in the same category with the same cleaned name
+     * become one entry. The map is primary id -> all versions, best quality first.
+     */
+    private val variants: StateFlow<Map<Int, List<Channel>>> = repo.data.map { d ->
+        d?.channels.orEmpty()
+            .groupBy { it.categoryId + "|" + it.name.lowercase().replace(Regex("[^a-z0-9]"), "") }
+            .values
+            .map { group -> group.sortedWith(compareByDescending<Channel> { it.qualityRank }.thenBy { it.num }) }
+            .associateBy { it.first().id }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** One entry per channel after merging, in channel number order. */
+    private val merged: StateFlow<List<Channel>> = variants.map { m -> m.values.map { it.first() }.sortedBy { it.num } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Every Dispatcharr category with a channel, in the user's order, hidden ones included (for Settings). */
+    val allCategories: StateFlow<List<CategoryRow>> = combine(repo.data, merged, categoryOrder) { d, all, order ->
         if (d == null) emptyList() else {
-            val counts = d.channels.groupingBy { it.categoryId }.eachCount()
-            val keys = d.channels.map { it.key }.toSet()
-            val virtual = listOf(
-                CategoryRow(CAT_FAVOURITES, "Favourites", favs.count { it in keys }),
-                CategoryRow(CAT_RECENT, "Recent", recs.count { it in keys }),
-            )
-            virtual + d.categories.mapNotNull { c -> counts[c.id]?.let { CategoryRow(c.id, c.name, it) } }
+            val counts = all.groupingBy { it.categoryId }.eachCount()
+            val rows = d.categories.mapNotNull { c -> counts[c.id]?.let { CategoryRow(c.id, prettyCategory(c.name), it) } }
+            val pos = order.withIndex().associate { it.value to it.index }
+            rows.withIndex().sortedBy { (i, r) -> pos[r.id] ?: (order.size + i) }.map { it.value }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** What the rail and guide chips show: Favourites, Recent, then visible categories. */
+    val categories: StateFlow<List<CategoryRow>> =
+        combine(allCategories, merged, favourites, recents, hiddenCategories) { cats, all, favs, recs, hidden ->
+            if (all.isEmpty()) emptyList() else {
+                val keys = all.map { it.key }.toSet()
+                listOf(
+                    CategoryRow(CAT_FAVOURITES, "Favourites", favs.count { it in keys }),
+                    CategoryRow(CAT_RECENT, "Recent", recs.count { it in keys }),
+                ) + cats.filter { it.id !in hidden }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _selectedCategory = MutableStateFlow<String?>(null)
 
@@ -89,20 +126,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val channelsInCategory: StateFlow<List<Channel>> =
-        combine(allChannels, selectedCategory, favourites, recents) { all, cat, favs, recs ->
+        combine(merged, selectedCategory, favourites, recents) { all, cat, favs, recs ->
             channelsFor(cat, all, favs, recs)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** The channel as the user chose it (the merged entry). */
     private val _playing = MutableStateFlow<Channel?>(null)
     val playing: StateFlow<Channel?> = _playing.asStateFlow()
-    private var previous: Channel? = null
 
-    /** The category the player zaps through: where the channel was chosen from. */
+    /** The version actually streaming: best quality, the user's pick, or a fallback. */
+    private val _playingVariant = MutableStateFlow<Channel?>(null)
+    val playingVariant: StateFlow<Channel?> = _playingVariant.asStateFlow()
+
+    private var previous: Channel? = null
     private var playingCategory: String? = null
 
-    /** Shown briefly after favourite changes, for example "Added to favourites". */
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    /** A reminder whose programme is starting, shown as a banner on any screen. */
+    private val _dueReminder = MutableStateFlow<Reminder?>(null)
+    val dueReminder: StateFlow<Reminder?> = _dueReminder.asStateFlow()
 
     /** Channel to put focus on when Home opens: the one last watched. */
     var lastFocusedId: Int? = null
@@ -120,9 +164,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (cfg == null) {
                 _screen.value = Screen.Settings
             } else {
+                val last = lastId?.let { id -> repo.data.value?.channels?.firstOrNull { it.id == id } }
+                if (settings.startOnLast.first() && last != null) {
+                    play(last) // spec S4
+                } else {
+                    _screen.value = Screen.Home
+                }
                 // Open from the cache now; refresh quietly behind it (spec A1).
-                _screen.value = Screen.Home
-                // A cache from before quality badges existed is refreshed once in the background.
                 val oldCache = repo.data.value?.channels?.let { list -> list.isNotEmpty() && list.none { it.quality != null } } == true
                 refreshInBackground(cfg, force = oldCache)
             }
@@ -131,6 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 delay(30_000)
                 _now.value = System.currentTimeMillis()
+                checkReminders()
             }
         }
     }
@@ -139,6 +188,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.refresh(cfg, force)
         guideRepo.refresh(cfg, repo.data.value?.channels.orEmpty(), force)
     }
+
+    private fun prettyCategory(name: String) = name.replace(Regex("^[A-Z]{2,3}\\s*\\|\\s*"), "").trim()
 
     private fun channelsFor(cat: String?, all: List<Channel>, favs: List<String>, recs: List<String>): List<Channel> {
         val byKey = all.associateBy { it.key }
@@ -151,9 +202,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun channelsFor(categoryId: String?): List<Channel> =
-        channelsFor(categoryId, allChannels.value, favourites.value, recents.value)
+        channelsFor(categoryId, merged.value, favourites.value, recents.value)
 
     fun playingCategoryId(): String? = playingCategory ?: _playing.value?.categoryId
+
+    // ---- Duplicates and quality -------------------------------------------------------------
+
+    /** All versions of a merged channel, best first. */
+    fun variantsOf(channel: Channel): List<Channel> = variants.value[channel.id] ?: listOf(channel)
+
+    /** The merged entry that a channel (possibly a lower-quality version) belongs to. */
+    private fun primaryOf(channel: Channel): Channel =
+        variants.value.values.firstOrNull { list -> list.any { it.id == channel.id } }?.first() ?: channel
+
+    /** Lower versions available, for the "+ SD" label. */
+    fun otherQualities(channel: Channel): String? =
+        variantsOf(channel).drop(1).mapNotNull { it.quality }.distinct().takeIf { it.isNotEmpty() }?.joinToString(" ") { "+ $it" }
+
+    private fun preferredVariant(primary: Channel): Channel {
+        val list = variantsOf(primary)
+        val pref = qualityPrefs.value[primary.key] ?: return list.first()
+        return list.firstOrNull { (it.quality ?: it.rawName) == pref } ?: list.first()
+    }
+
+    /** User picked a version in the player menu; remembered for this channel. */
+    fun chooseVariant(variant: Channel) {
+        val primary = _playing.value ?: return
+        _playingVariant.value = variant
+        val best = variantsOf(primary).first()
+        viewModelScope.launch {
+            settings.setQualityPref(primary.key, if (variant.id == best.id) null else (variant.quality ?: variant.rawName))
+        }
+    }
+
+    /** After repeated failures, drop to the next version down. Returns false if there is none. */
+    fun fallbackVariant(): Boolean {
+        val primary = _playing.value ?: return false
+        val current = _playingVariant.value ?: return false
+        val list = variantsOf(primary)
+        val next = list.getOrNull(list.indexOfFirst { it.id == current.id } + 1) ?: return false
+        _playingVariant.value = next
+        showToast("Switched to ${next.quality ?: "another version"} after playback problems")
+        return true
+    }
+
+    // ---- Guide helpers ----------------------------------------------------------------------
+
+    private fun guideIdOf(channel: Channel): Int =
+        variantsOf(channel).firstOrNull { guide.value?.byChannel?.get(it.id)?.isNotEmpty() == true }?.id ?: channel.id
+
+    /** Guide data for a merged channel: from whichever version has it. */
+    fun programmesOf(channel: Channel): List<Programme> =
+        guide.value?.byChannel?.get(guideIdOf(channel)).orEmpty()
+
+    fun nowNextOf(channel: Channel, now: Long): Pair<Programme?, Programme?> = guide.value.nowNext(guideIdOf(channel), now)
+
+    fun upcomingOf(channel: Channel, now: Long, count: Int): List<Programme> = guide.value.upcoming(guideIdOf(channel), now, count)
+
+    // ---- Navigation and playback ------------------------------------------------------------
 
     fun selectCategory(id: String) {
         if (_selectedCategory.value == id) return
@@ -162,20 +268,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(channel: Channel, fromCategory: String? = null) {
+        val primary = primaryOf(channel)
         val current = _playing.value
-        if (current != null && current.id != channel.id) previous = current
+        if (current != null && current.id != primary.id) previous = current
         if (fromCategory != null) playingCategory = fromCategory
-        else if (playingCategory == null) playingCategory = channel.categoryId
-        _playing.value = channel
-        lastFocusedId = channel.id
+        else if (playingCategory == null) playingCategory = primary.categoryId
+        _playing.value = primary
+        // A specific lower version typed by number plays as typed; otherwise the preferred version.
+        _playingVariant.value = if (channel.id != primary.id) channel else preferredVariant(primary)
+        lastFocusedId = primary.id
         _screen.value = Screen.Player
         viewModelScope.launch {
-            settings.setLastChannel(channel.id)
-            settings.pushRecent(channel.key)
+            settings.setLastChannel(primary.id)
+            settings.pushRecent(primary.key)
         }
     }
 
-    /** Next or previous channel in the category the channel was chosen from (spec P2). */
     fun zap(delta: Int) {
         val current = _playing.value ?: return
         val list = channelsFor(playingCategoryId()).ifEmpty { channelsFor(current.categoryId) }
@@ -190,24 +298,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    fun channelByNumber(n: Int): Channel? = allChannels.value.firstOrNull { it.num == n }
+    fun channelByNumber(n: Int): Channel? = repo.data.value?.channels?.firstOrNull { it.num == n }
+
+    fun channelById(id: Int): Channel? = repo.data.value?.channels?.firstOrNull { it.id == id }
 
     fun streamUrl(channel: Channel): String? = _config.value?.let { api.streamUrl(it, channel.id) }
 
     fun logoUrl(channel: Channel): String? = _config.value?.let { api.absoluteUrl(it, channel.logo) }
 
+    fun imageUrl(url: String?): String? = _config.value?.let { api.absoluteUrl(it, url) }
+
+    // ---- Favourites and tracks --------------------------------------------------------------
+
     fun isFavourite(channel: Channel): Boolean = channel.key in favourites.value
 
-    /** Hold OK adds or removes a favourite (spec F1). */
     fun toggleFavourite(channel: Channel) {
+        val primary = primaryOf(channel)
         val list = favourites.value
-        val added = channel.key !in list
-        val next = if (added) list + channel.key else list - channel.key
+        val added = primary.key !in list
+        val next = if (added) list + primary.key else list - primary.key
         viewModelScope.launch { settings.setFavourites(next) }
-        showToast(if (added) "Added ${channel.name} to favourites" else "Removed ${channel.name} from favourites")
+        showToast(if (added) "Added ${primary.name} to favourites" else "Removed ${primary.name} from favourites")
     }
 
-    /** Moves a favourite one place up (-1) or down (+1) (spec F2). */
     fun moveFavourite(channel: Channel, delta: Int) {
         val list = favourites.value.toMutableList()
         val i = list.indexOf(channel.key)
@@ -224,6 +337,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.setTrackPref(channel.key, pref) }
     }
 
+    // ---- Categories (Settings) --------------------------------------------------------------
+
+    fun toggleCategoryHidden(id: String) {
+        val set = hiddenCategories.value
+        viewModelScope.launch { settings.setHiddenCategories(if (id in set) set - id else set + id) }
+    }
+
+    fun moveCategory(id: String, delta: Int) {
+        val ids = allCategories.value.map { it.id }.toMutableList()
+        val i = ids.indexOf(id)
+        val j = i + delta
+        if (i < 0 || j !in ids.indices) return
+        ids.removeAt(i)
+        ids.add(j, id)
+        viewModelScope.launch { settings.setCategoryOrder(ids) }
+    }
+
+    fun setStartOnLast(on: Boolean) {
+        viewModelScope.launch { settings.setStartOnLast(on) }
+    }
+
+    // ---- Reminders (spec G3) ----------------------------------------------------------------
+
+    fun hasReminder(channel: Channel, p: Programme): Boolean =
+        reminders.value.any { it.streamId == channel.id && it.start == p.start }
+
+    fun toggleReminder(channel: Channel, p: Programme) {
+        val list = reminders.value
+        val existing = list.firstOrNull { it.streamId == channel.id && it.start == p.start }
+        val next = if (existing != null) list - existing else list + Reminder(channel.id, p.start, p.title, channel.name)
+        viewModelScope.launch { settings.setReminders(next) }
+        showToast(if (existing != null) "Reminder removed" else "Reminder set for ${p.title} at ${hhmm(p.start)}")
+    }
+
+    private fun checkReminders() {
+        val now = _now.value
+        val due = reminders.value.filter { it.start <= now + 60_000 }
+        if (due.isEmpty()) return
+        val current = due.filter { it.start > now - 10 * 60_000 }.maxByOrNull { it.start }
+        if (current != null) _dueReminder.value = current
+        viewModelScope.launch { settings.setReminders(reminders.value - due.toSet()) }
+        viewModelScope.launch {
+            delay(15_000)
+            if (_dueReminder.value == current) _dueReminder.value = null
+        }
+    }
+
+    fun dismissReminder() {
+        _dueReminder.value = null
+    }
+
+    fun watchReminder() {
+        val r = _dueReminder.value ?: return
+        _dueReminder.value = null
+        channelById(r.streamId)?.let { play(it) }
+    }
+
+    // ---- Misc --------------------------------------------------------------------------------
+
     fun showToast(text: String) {
         _toast.value = text
         viewModelScope.launch {
@@ -236,6 +408,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _screen.value = if (_config.value == null) Screen.Settings else Screen.Home
     }
 
+    fun openGuide() {
+        _screen.value = Screen.Guide
+    }
+
+    fun openFavourites() {
+        selectCategory(CAT_FAVOURITES)
+        _screen.value = Screen.Home
+    }
+
     fun openSettings() {
         _screen.value = Screen.Settings
     }
@@ -245,7 +426,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refreshInBackground(cfg, force = true) }
     }
 
-    /** Tests the details; on success saves them, opens Home and loads everything in the background (spec S1). */
     suspend fun testAndSave(cfg: ServerConfig): AccountStatus {
         val status = try {
             api.checkAccount(cfg)

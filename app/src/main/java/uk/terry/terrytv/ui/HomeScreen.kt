@@ -4,6 +4,7 @@ package uk.terry.terrytv.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,15 +31,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,51 +55,33 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.key
-import uk.terry.terrytv.data.nowNext
-import uk.terry.terrytv.data.upcoming
 
+/** v0.3 Home: hero header for the focused channel, category pills, channel cards (HomeV3 design). */
 @Composable
 fun HomeScreen(vm: AppViewModel) {
     val categories by vm.categories.collectAsState()
     val selected by vm.selectedCategory.collectAsState()
     val channels by vm.channelsInCategory.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
-    val lastRefresh by vm.lastRefreshAt.collectAsState()
     val error by vm.lastError.collectAsState()
     val hasData by vm.hasData.collectAsState()
-    val guide by vm.guide.collectAsState()
     val now by vm.now.collectAsState()
     val favourites by vm.favourites.collectAsState()
+    val guide by vm.guide.collectAsState() // recompose when the guide arrives
 
     var focused by remember { mutableStateOf<Channel?>(null) }
-    var moving by remember { mutableStateOf<String?>(null) } // key of the favourite being moved
+    var moving by remember { mutableStateOf<String?>(null) }
     val targetFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val inFavourites = selected == CAT_FAVOURITES
-
-    // The row to focus when Home opens: the channel last watched, else the first.
     val targetIndex = channels.indexOfFirst { it.id == vm.lastFocusedId }.coerceAtLeast(0)
 
     Column(Modifier.fillMaxSize().background(TT.Bg)) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).background(TT.Header).padding(horizontal = 28.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Logo()
-            Spacer(Modifier.width(28.dp))
-            Text("Channels", color = TT.Accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Spacer(Modifier.width(12.dp))
-            TvTile(onClick = { vm.openSettings() }) {
-                Text("Settings", color = TT.Soft, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            RefreshStatus(refreshing, lastRefresh, error)
-            Spacer(Modifier.width(24.dp))
-            Clock()
-        }
+        Hero(vm, focused, now, guide?.savedAt ?: 0L, inFavourites)
 
         if (!hasData) {
             val msg = when {
@@ -101,43 +91,41 @@ fun HomeScreen(vm: AppViewModel) {
             }
             CenterMessage(msg, Modifier.weight(1f).fillMaxWidth())
         } else {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                // Category rail: Favourites and Recent first (spec H1, F1, R4).
-                LazyColumn(Modifier.width(196.dp).fillMaxHeight().background(TT.Rail).padding(vertical = 8.dp)) {
+            Row(
+                Modifier.weight(1f).fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Category pills
+                LazyColumn(Modifier.width(156.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     itemsIndexed(categories, key = { _, c -> c.id }) { _, cat ->
                         val isSel = cat.id == selected
                         TvTile(
                             onClick = { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } },
                             selected = isSel,
-                            radius = 0.dp,
+                            selectedColor = TT.Accent,
+                            radius = 8.dp,
                             modifier = Modifier.fillMaxWidth().onFocusChanged {
                                 if (it.isFocused) { vm.selectCategory(cat.id); moving = null }
                             },
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (cat.id == CAT_FAVOURITES) {
-                                    Text("★ ", color = TT.Star, fontSize = 15.sp)
-                                }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    cat.name.replace(Regex("^[A-Z]{2,3}\\s*\\|\\s*"), ""),
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                    (if (cat.id == CAT_FAVOURITES) "★ " else "") + cat.name,
+                                    color = if (isSel) Color.White else TT.Soft,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text("${cat.count}", color = TT.Muted, fontSize = 13.sp)
+                                Text("${cat.count}", color = if (isSel) Color.White else TT.Dim, fontSize = 10.sp)
                             }
                         }
                     }
                 }
 
-                // Channel list: logo, number, name with quality badge, and what's on now (spec H2).
-                // Sized for the Fire TV's 960 x 540 dp screen.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("CHANNEL  -  ON NOW", color = TT.Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-                    }
+                // Channel cards
+                Box(Modifier.weight(1f).fillMaxHeight()) {
                     if (channels.isEmpty()) {
                         val msg = when (selected) {
                             CAT_FAVOURITES -> "No favourites yet. Hold OK on any channel to add it."
@@ -146,24 +134,23 @@ fun HomeScreen(vm: AppViewModel) {
                         }
                         CenterMessage(msg, Modifier.fillMaxSize())
                     }
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
-                            val (nowP, nextP) = guide.nowNext(ch.id, now)
-                            val isMoving = moving == ch.key
-                            TvTile(
-                                onClick = {
-                                    if (moving != null) moving = null else vm.play(ch, fromCategory = selected)
-                                },
-                                onLongClick = { vm.toggleFavourite(ch) },
-                                radius = 0.dp,
-                                selected = isMoving,
+                            ChannelCard(
+                                vm = vm,
+                                ch = ch,
+                                now = now,
+                                isFocused = ch.id == focused?.id,
+                                isFavourite = ch.key in favourites,
+                                isMoving = moving == ch.key,
+                                onClick = { if (moving != null) moving = null else vm.play(ch, fromCategory = selected) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(if (i == targetIndex) Modifier.focusRequester(targetFocus) else Modifier)
                                     .onFocusChanged { if (it.isFocused) focused = ch }
                                     .onPreviewKeyEvent { ev ->
-                                        // Favourites: Right starts moving, Up/Down moves, OK drops (spec F2).
                                         if (!inFavourites || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        val isMoving = moving == ch.key
                                         when (ev.nativeKeyEvent.keyCode) {
                                             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { moving = if (isMoving) null else ch.key; true }
                                             AndroidKeyEvent.KEYCODE_DPAD_UP -> if (isMoving) { vm.moveFavourite(ch, -1); true } else false
@@ -171,75 +158,101 @@ fun HomeScreen(vm: AppViewModel) {
                                             else -> false
                                         }
                                     },
-                            ) {
-                                Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    ChannelLogo(vm.logoUrl(ch), ch.name, 30.dp)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text("${ch.num}", color = TT.Soft, fontFamily = Mono, fontSize = 13.sp, modifier = Modifier.width(36.dp))
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                ch.name,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false),
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            QualityBadge(ch.quality)
-                                            if (ch.key in favourites) Text("  ★", color = TT.Star, fontSize = 12.sp)
-                                        }
-                                        when {
-                                            isMoving -> Text("MOVING - Up / Down, OK to drop", color = TT.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            nowP != null -> {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(nowP.title, color = TT.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                                    nextP?.let {
-                                                        Text("  then ${hhmm(it.start)}", color = TT.Dim, fontSize = 11.sp, maxLines = 1)
-                                                    }
-                                                }
-                                                ProgressTrack(progressOf(nowP.start, nowP.stop, now), if (ch.id == focused?.id) TT.Accent else TT.Dim, Modifier.fillMaxWidth())
-                                            }
-                                            else -> Text("No guide data", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                            }
+                            )
                         }
                     }
                 }
-
-                InfoPanel(vm, focused, Modifier.width(300.dp).fillMaxHeight())
             }
         }
 
         KeyHints(
             "OK" to "Watch",
             "Hold OK" to "Favourite",
-            "0-9" to "Jump to channel",
-            "Left" to "Categories",
+            "Menu" to "Guide",
+            "0-9" to "Jump",
             *(if (inFavourites) arrayOf("Right" to "Move favourite") else emptyArray<Pair<String, String>>()),
         )
     }
 
-    // Focus the last watched channel when Home opens (spec polish: return to where you were).
     LaunchedEffect(hasData) {
         if (hasData) {
             delay(150)
-            runCatching { listState.scrollToItem((targetIndex - 3).coerceAtLeast(0)) }
+            runCatching { listState.scrollToItem((targetIndex - 2).coerceAtLeast(0)) }
             delay(50)
             runCatching { targetFocus.requestFocus() }
         }
     }
 }
 
-/** Focused channel: muted live preview after 1 s, now, progress and the next three (spec H3). */
+@Composable
+private fun ChannelCard(
+    vm: AppViewModel,
+    ch: Channel,
+    now: Long,
+    isFocused: Boolean,
+    isFavourite: Boolean,
+    isMoving: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val (nowP, nextP) = vm.nowNextOf(ch, now)
+    TvTile(
+        onClick = onClick,
+        onLongClick = { vm.toggleFavourite(ch) },
+        radius = 10.dp,
+        selected = isMoving,
+        selectedColor = TT.CardFocus,
+        restColor = TT.Card,
+        focusedColor = TT.CardFocus,
+        glow = true,
+        modifier = modifier,
+    ) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChannelLogo(vm.logoUrl(ch), ch.name, 34.dp)
+            Text(
+                "${ch.num}",
+                color = TT.Soft,
+                fontFamily = Mono,
+                fontSize = 12.sp,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(46.dp).padding(end = 12.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        ch.name,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    QualityBadge(ch.quality)
+                    vm.otherQualities(ch)?.let { Text("  $it", color = TT.Dim, fontSize = 9.sp) }
+                    if (isFavourite) Text("  ★", color = TT.Star, fontSize = 12.sp)
+                }
+                when {
+                    isMoving -> Text("MOVING - Up / Down, OK to drop", color = TT.Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    nowP != null -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(nowP.title, color = TT.Soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            nextP?.let { Text("   then ${hhmm(it.start)}", color = TT.Dim, fontSize = 11.sp, maxLines = 1) }
+                        }
+                        ProgressTrack(progressOf(nowP.start, nowP.stop, now), if (isFocused) TT.Accent else TT.Dim, Modifier.fillMaxWidth())
+                    }
+                    else -> Text("No guide data", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Hero: programme image full bleed behind a fade, title and details left, live preview right. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun InfoPanel(vm: AppViewModel, channel: Channel?, modifier: Modifier) {
-    val guide by vm.guide.collectAsState()
-    val now by vm.now.collectAsState()
+private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: Long, inFavourites: Boolean) {
     val context = LocalContext.current
     val preview = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -253,63 +266,111 @@ private fun InfoPanel(vm: AppViewModel, channel: Channel?, modifier: Modifier) {
         preview.stop() // only one stream at a time
         val ch = channel ?: return@LaunchedEffect
         delay(1_000)
-        val url = vm.streamUrl(ch) ?: return@LaunchedEffect
+        val url = vm.streamUrl(vm.variantsOf(ch).first()) ?: return@LaunchedEffect
         preview.setMediaItem(MediaItem.fromUri(url))
         preview.prepare()
     }
 
-    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(268.dp, 151.dp).background(TT.Preview), contentAlignment = Alignment.Center) {
-            Text("PREVIEW", color = TT.Dim, fontSize = 12.sp, letterSpacing = 2.sp)
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        player = preview
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+    val (nowP, nextP) = remember(channel?.id, now, guideVersion) {
+        channel?.let { vm.nowNextOf(it, now) } ?: (null to null)
+    }
+    val image = vm.imageUrl(nowP?.icon)
+
+    Box(Modifier.fillMaxWidth().height(246.dp)) {
+        if (image != null) {
+            AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF13213D)))
         }
-        if (channel != null) {
-            val (nowP, _) = guide.nowNext(channel.id, now)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ChannelLogo(vm.logoUrl(channel), channel.name, 22.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "${channel.num}  ${channel.name.uppercase()}",
-                    color = TT.Accent,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(6.dp))
-                QualityBadge(channel.quality)
-            }
-            if (nowP != null) {
-                Text(nowP.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TT.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val left = ((nowP.stop - now) / 60_000).coerceAtLeast(0)
-                Text("${hhmm(nowP.start)} - ${hhmm(nowP.stop)}  -  ${left} min left", color = TT.Muted, fontSize = 12.sp)
-                ProgressTrack(progressOf(nowP.start, nowP.stop, now), TT.Accent, Modifier.fillMaxWidth())
-                nowP.desc?.let {
-                    Text(it, color = TT.Soft, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-                Column {
-                    guide.upcoming(channel.id, now, 3).forEach { p ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                            Text(hhmm(p.start), fontFamily = Mono, color = TT.Soft, fontSize = 12.sp, modifier = Modifier.width(48.dp))
-                            Text(p.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to TT.Bg,
+                    0.42f to TT.Bg.copy(alpha = 0.92f),
+                    0.7f to TT.Bg.copy(alpha = 0.45f),
+                    1f to TT.Bg.copy(alpha = 0.2f),
+                ),
+            ),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to TT.Bg)))
+
+        Column(Modifier.fillMaxSize()) {
+            AppHeader(vm, if (inFavourites) Tab.Favourites else Tab.Channels)
+            Row(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Column(Modifier.weight(1f).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (channel != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ChannelLogo(vm.logoUrl(channel), channel.name, 24.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "${channel.num}  ${channel.name.uppercase()}",
+                                color = Color(0xFF6CC0FF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            QualityBadge(channel.quality)
+                            if (nowP != null) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "LIVE",
+                                    color = TT.Live,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .background(TT.Live.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        Text(nowP?.title ?: channel.name, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (nowP != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${hhmm(nowP.start)} - ${hhmm(nowP.stop)}", fontFamily = Mono, color = TT.Soft, fontSize = 12.sp)
+                                Spacer(Modifier.width(12.dp))
+                                ProgressTrack(progressOf(nowP.start, nowP.stop, now), TT.Accent, Modifier.width(150.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text("${((nowP.stop - now) / 60_000).coerceAtLeast(0)} min left", color = TT.Soft, fontSize = 12.sp)
+                            }
+                            nowP.desc?.let {
+                                Text(it, color = Color(0xFFC6CEDD), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+                            }
+                            nextP?.let {
+                                Text("Next  ${hhmm(it.start)}  ${it.title}", color = TT.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Text("No guide data for this channel", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 12.sp)
                         }
                     }
                 }
-            } else {
-                Text(channel.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TT.Text)
-                Text("No guide data for this channel", color = TT.Dim, fontStyle = FontStyle.Italic, fontSize = 14.sp)
+                Box(
+                    Modifier
+                        .padding(top = 4.dp)
+                        .size(300.dp, 169.dp)
+                        .shadow(18.dp, RoundedCornerShape(12.dp), ambientColor = TT.Accent, spotColor = TT.Accent)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0F1A30))
+                        .border(2.dp, TT.Accent, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("LIVE PREVIEW", color = TT.Dim, fontSize = 10.sp, letterSpacing = 2.sp)
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                player = preview
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }

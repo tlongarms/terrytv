@@ -16,7 +16,11 @@ import androidx.tv.material3.darkColorScheme as tvDark
 
 /** TerryTV colours, taken from the logo: navy ground, bright blue accent. */
 object TT {
-    val Bg = Color(0xFF0A0F1C)
+    val Bg = Color(0xFF070B16)
+    val Card = Color(0xFF0E1628)
+    val CardFocus = Color(0xFF13284A)
+    val Navy = Color(0xFF0A2156)
+    val Live = Color(0xFFFF5A5A)
     val Header = Color(0xFF101A2E)
     val Rail = Color(0xFF0D1424)
     val Raised = Color(0xFF18243C)
