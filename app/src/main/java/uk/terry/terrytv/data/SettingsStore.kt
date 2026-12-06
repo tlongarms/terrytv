@@ -31,6 +31,7 @@ class SettingsStore(private val context: Context) {
         val categoryOrder = stringPreferencesKey("category_order")
         val startOnLast = booleanPreferencesKey("start_on_last")
         val reminders = stringPreferencesKey("reminders")
+        val vodResume = stringPreferencesKey("vod_resume")
     }
 
     /** Per channel key: the quality the user picked, for example "SD" (v0.3 merged duplicates). */
@@ -93,6 +94,28 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /** Resume points for films and episodes, newest first (v0.4). */
+    val resumePoints: Flow<List<ResumePoint>> = context.dataStore.data.map { p ->
+        split(p[Keys.vodResume]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            if (parts.size < 4) return@mapNotNull null
+            val pos = parts[1].toLongOrNull() ?: return@mapNotNull null
+            ResumePoint(parts[0], pos, parts[2].toLongOrNull() ?: 0L, parts[3].toLongOrNull() ?: 0L, parts.getOrNull(4)?.toIntOrNull())
+        }
+    }
+
+    /** Saves where playback stopped; null position removes it (watched to the end). */
+    suspend fun setResume(key: String, positionMs: Long?, durationMs: Long, seriesId: Int?) {
+        context.dataStore.edit { p ->
+            val others = split(p[Keys.vodResume]).filter { !it.startsWith(key + SEP_FIELD) }
+            val line = positionMs?.let {
+                listOf(key, it.toString(), durationMs.toString(), System.currentTimeMillis().toString(), seriesId?.toString().orEmpty())
+                    .joinToString(SEP_FIELD)
+            }
+            p[Keys.vodResume] = (listOfNotNull(line) + others).take(MAX_RESUME).joinToString(SEP_LINE)
+        }
+    }
+
     /** Favourite channel keys, in the user's order (spec F1, F2). */
     val favourites: Flow<List<String>> = context.dataStore.data.map { split(it[Keys.favourites]) }
 
@@ -133,6 +156,7 @@ class SettingsStore(private val context: Context) {
 
     companion object {
         const val MAX_RECENTS = 20
+        const val MAX_RESUME = 300
         private const val SEP_LINE = "\n"
         private const val SEP_FIELD = "\u001F"
     }

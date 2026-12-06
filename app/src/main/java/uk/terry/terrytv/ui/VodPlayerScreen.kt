@@ -1,0 +1,264 @@
+@file:OptIn(ExperimentalTvMaterial3Api::class)
+
+package uk.terry.terrytv.ui
+
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+
+/**
+ * Player for films and episodes (v0.4). Separate from the live player so live TV keeps
+ * exactly the behaviour it has. OK pauses, Left / Right skip, Menu picks audio and subtitles.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun VodPlayerScreen(vm: AppViewModel) {
+    val play by vm.vodPlay.collectAsState()
+    val context = LocalContext.current
+    val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
+
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var overlayToken by remember { mutableIntStateOf(0) }
+    var overlayVisible by remember { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+    val rootFocus = remember { FocusRequester() }
+
+    fun save() {
+        val p = play ?: return
+        val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return
+        vm.saveVodPosition(p, player.currentPosition, dur)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            save()
+            player.release()
+        }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) error = null
+                if (state == Player.STATE_ENDED) vm.onVodEnded()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+
+            override fun onPlayerError(e: PlaybackException) {
+                error = "Could not play this (${e.errorCodeName})"
+                overlayToken++
+            }
+
+            override fun onTracksChanged(t: Tracks) {
+                tracks = t
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    // A new title (or the next episode): load it, starting at the saved point.
+    LaunchedEffect(play?.key) {
+        val p = play ?: return@LaunchedEffect
+        error = null
+        player.setMediaItem(MediaItem.fromUri(p.url), p.startAtMs)
+        player.prepare()
+        player.playWhenReady = true
+        overlayToken++
+    }
+
+    // Progress for the bar, and a resume save every 10 seconds.
+    LaunchedEffect(Unit) {
+        var ticks = 0
+        while (true) {
+            delay(500)
+            position = player.currentPosition
+            duration = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+            if (++ticks % 20 == 0 && player.isPlaying) save()
+        }
+    }
+
+    LaunchedEffect(overlayToken, playing) {
+        overlayVisible = true
+        if (playing) {
+            delay(4_000)
+            overlayVisible = false
+        }
+    }
+
+    LaunchedEffect(menuOpen) {
+        if (!menuOpen) runCatching { rootFocus.requestFocus() }
+    }
+
+    BackHandler {
+        when {
+            menuOpen -> menuOpen = false
+            else -> {
+                save()
+                vm.closeVodPlayer()
+            }
+        }
+    }
+
+    fun seekBy(ms: Long) {
+        val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return
+        player.seekTo((player.currentPosition + ms).coerceIn(0L, maxOf(0L, dur - 1_000)))
+        position = player.currentPosition
+        overlayToken++
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (menuOpen) return@onPreviewKeyEvent false
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Held Left / Right skip further the longer they are held.
+                val repeat = ev.nativeKeyEvent.repeatCount
+                val step = if (repeat > 10) 6 else if (repeat > 3) 3 else 1
+                when (ev.nativeKeyEvent.keyCode) {
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_SPACE -> {
+                        if (repeat == 0) {
+                            if (player.isPlaying) player.pause() else player.play()
+                            overlayToken++
+                        }
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); overlayToken++; true }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); overlayToken++; true }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000L * step); true }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000L * step); true }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN, AndroidKeyEvent.KEYCODE_INFO -> { overlayToken++; true }
+                    AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_CAPTIONS -> { menuOpen = true; true }
+                    else -> false
+                }
+            },
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    keepScreenOn = true
+                    this.player = player
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        val p = play
+        if (p != null && (overlayVisible || error != null || buffering)) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(32.dp)
+                    .fillMaxWidth()
+                    .background(TT.Overlay, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 28.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(p.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                p.subtitle?.let { Text(it, color = TT.Soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (playing) "▶" else "❚❚", color = TT.Accent, fontSize = 14.sp, modifier = Modifier.width(26.dp))
+                    Text(clock(position), fontFamily = Mono, color = TT.Soft, fontSize = 13.sp)
+                    Spacer(Modifier.width(12.dp))
+                    ProgressTrack(if (duration > 0) position.toFloat() / duration else 0f, TT.Accent, Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (duration > 0) "-" + clock(duration - position) else "--:--", fontFamily = Mono, color = TT.Soft, fontSize = 13.sp)
+                }
+                val note = when {
+                    error != null -> error
+                    buffering -> "Loading…"
+                    else -> null
+                }
+                if (note != null) Text(note, color = if (error != null) TT.Error else TT.Accent, fontSize = 14.sp)
+                Text("OK  Pause / play     Left / Right  Back 10 s / forward 30 s (hold to go faster)     Menu  Audio and subtitles     Back  Stop", color = TT.Muted, fontSize = 12.sp)
+            }
+        }
+
+        if (menuOpen) {
+            TrackMenu(
+                tracks = tracks,
+                qualities = emptyList(),
+                currentVariantId = null,
+                onPick = { choice ->
+                    val b = player.trackSelectionParameters.buildUpon()
+                    if (choice.group == null) {
+                        b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    } else {
+                        b.setTrackTypeDisabled(choice.type, false)
+                        b.setOverrideForType(TrackSelectionOverride(choice.group.mediaTrackGroup, choice.index))
+                    }
+                    player.trackSelectionParameters = b.build()
+                    menuOpen = false
+                },
+            )
+        }
+    }
+}
+
+private fun clock(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}

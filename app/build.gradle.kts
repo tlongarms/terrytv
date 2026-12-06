@@ -27,8 +27,8 @@ android {
         applicationId = "uk.terry.terrytv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         buildConfigField("String", "PRESET_SERVER", "\"\"")
         buildConfigField("String", "PRESET_USER", "\"\"")
         buildConfigField("String", "PRESET_PASS", "\"\"")

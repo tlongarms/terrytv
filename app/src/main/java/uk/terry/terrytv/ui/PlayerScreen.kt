@@ -62,7 +62,7 @@ import java.util.Locale
 private const val MAX_RETRIES = 3
 
 /** One choice in the audio / subtitle menu (spec R3). */
-private data class TrackChoice(
+internal data class TrackChoice(
     val label: String,
     val type: Int,
     val group: Tracks.Group?,
@@ -423,7 +423,7 @@ private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPic
 
 /** Audio and subtitle choices from the stream (spec R3). */
 @Composable
-private fun TrackMenu(tracks: Tracks, qualities: List<Channel>, currentVariantId: Int?, onPick: (TrackChoice) -> Unit) {
+internal fun TrackMenu(tracks: Tracks, qualities: List<Channel>, currentVariantId: Int?, onPick: (TrackChoice) -> Unit) {
     val choices = remember(tracks, qualities, currentVariantId) {
         val out = mutableListOf<TrackChoice>()
         qualities.forEachIndexed { i, v ->

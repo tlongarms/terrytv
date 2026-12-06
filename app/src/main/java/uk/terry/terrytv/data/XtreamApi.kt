@@ -3,7 +3,12 @@ package uk.terry.terrytv.data
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -86,6 +91,130 @@ class XtreamApi(
         }
     }
 
+    // ---- Films and series (v0.4) -------------------------------------------------------------
+
+    suspend fun vodCategories(cfg: ServerConfig): List<Category> =
+        getList(apiUrl(cfg, "get_vod_categories"), CategoryDto.serializer()).mapNotNull { it.toCategory() }
+
+    suspend fun seriesCategories(cfg: ServerConfig): List<Category> =
+        getList(apiUrl(cfg, "get_series_categories"), CategoryDto.serializer()).mapNotNull { it.toCategory() }
+
+    suspend fun vodStreams(cfg: ServerConfig): List<VodItem> =
+        getList(apiUrl(cfg, "get_vod_streams"), VodDto.serializer()).mapNotNull { d ->
+            val id = d.stream_id.str()?.toDoubleOrNull()?.toInt() ?: return@mapNotNull null
+            val raw = d.name.str()?.trim().orEmpty()
+            if (raw.isEmpty()) return@mapNotNull null
+            VodItem(
+                id = id,
+                name = raw,
+                categoryId = d.category_id.str().orEmpty(),
+                poster = d.stream_icon.str()?.takeIf { it.isNotBlank() },
+                rating = d.rating.str()?.takeIf { it.isNotBlank() && it != "0" },
+                year = d.year.str()?.takeIf { it.isNotBlank() } ?: yearIn(raw),
+                ext = d.container_extension.str()?.takeIf { it.isNotBlank() } ?: "mp4",
+                added = d.added.str()?.toLongOrNull() ?: 0L,
+            )
+        }
+
+    suspend fun seriesList(cfg: ServerConfig): List<SeriesItem> =
+        getList(apiUrl(cfg, "get_series"), SeriesDto.serializer()).mapNotNull { d ->
+            val id = d.series_id.str()?.toDoubleOrNull()?.toInt() ?: return@mapNotNull null
+            val raw = d.name.str()?.trim().orEmpty()
+            if (raw.isEmpty()) return@mapNotNull null
+            SeriesItem(
+                id = id,
+                name = raw,
+                categoryId = d.category_id.str().orEmpty(),
+                cover = d.cover.str()?.takeIf { it.isNotBlank() },
+                plot = d.plot.str()?.takeIf { it.isNotBlank() },
+                rating = d.rating.str()?.takeIf { it.isNotBlank() && it != "0" },
+                year = (d.year.str() ?: d.releaseDate.str() ?: d.releasedate.str())?.take(4)?.takeIf { it.isNotBlank() } ?: yearIn(raw),
+                added = d.last_modified.str()?.toLongOrNull() ?: 0L,
+            )
+        }
+
+    suspend fun movieDetail(cfg: ServerConfig, id: Int): MovieDetail {
+        val b = apiUrl(cfg, "get_vod_info").newBuilder().addQueryParameter("vod_id", id.toString()).build()
+        val info = (get(b) as? JsonObject)?.get("info") as? JsonObject
+        return MovieDetail(
+            plot = info?.get("plot").str() ?: info?.get("description").str(),
+            genre = info?.get("genre").str(),
+            duration = info?.get("duration").str(),
+            director = info?.get("director").str(),
+            cast = info?.get("cast").str() ?: info?.get("actors").str(),
+            backdrop = info?.get("backdrop_path").firstString(),
+        )
+    }
+
+    suspend fun seriesDetail(cfg: ServerConfig, id: Int): SeriesDetail {
+        val b = apiUrl(cfg, "get_series_info").newBuilder().addQueryParameter("series_id", id.toString()).build()
+        val root = get(b) as? JsonObject ?: throw IOException("No details for this series")
+        val info = root["info"] as? JsonObject
+        // Episodes come as {"1": [...], "2": [...]} on most servers, or as a list of lists.
+        val groups: List<JsonArray> = when (val e = root["episodes"]) {
+            is JsonObject -> e.values.mapNotNull { it as? JsonArray }
+            is JsonArray -> e.mapNotNull { it as? JsonArray }
+            else -> emptyList()
+        }
+        val episodes = groups.flatten().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val epId = o["id"].str() ?: return@mapNotNull null
+            val epInfo = o["info"] as? JsonObject
+            val season = o["season"].str()?.toDoubleOrNull()?.toInt() ?: 1
+            val num = o["episode_num"].str()?.toDoubleOrNull()?.toInt() ?: 0
+            Episode(
+                id = epId,
+                season = season,
+                num = num,
+                title = o["title"].str()?.trim().orEmpty().ifEmpty { "Episode $num" },
+                ext = o["container_extension"].str()?.takeIf { it.isNotBlank() } ?: "mp4",
+                plot = epInfo?.get("plot").str()?.takeIf { it.isNotBlank() },
+                durationSecs = epInfo?.get("duration_secs").str()?.toDoubleOrNull()?.toInt() ?: 0,
+                image = epInfo?.get("movie_image").str()?.takeIf { it.isNotBlank() },
+            )
+        }
+        return SeriesDetail(
+            plot = info?.get("plot").str(),
+            genre = info?.get("genre").str(),
+            cast = info?.get("cast").str(),
+            backdrop = info?.get("backdrop_path").firstString(),
+            seasons = episodes.groupBy { it.season }.toSortedMap().mapValues { (_, l) -> l.sortedBy { it.num } },
+        )
+    }
+
+    fun movieUrl(cfg: ServerConfig, item: VodItem): String =
+        "${cfg.base}/movie/${Uri.encode(cfg.user)}/${Uri.encode(cfg.pass)}/${item.id}.${item.ext}"
+
+    fun episodeUrl(cfg: ServerConfig, ep: Episode): String =
+        "${cfg.base}/series/${Uri.encode(cfg.user)}/${Uri.encode(cfg.pass)}/${ep.id}.${ep.ext}"
+
+    /**
+     * Reads a big JSON list straight from the network without holding the whole text in memory
+     * (film lists can run to tens of thousands of entries). An answer that is not a list means the
+     * server has no VOD, which is fine: an empty list comes back.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    private suspend fun <T> getList(url: HttpUrl, ser: KSerializer<T>): List<T> = withContext(Dispatchers.IO) {
+        val listClient = client.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url(url).header("User-Agent", "TerryTV/0.4").build()
+        listClient.newCall(request).execute().use { resp ->
+            when {
+                resp.code == 401 || resp.code == 403 -> throw IOException("Wrong username or XC password")
+                !resp.isSuccessful -> return@withContext emptyList()
+            }
+            val body = resp.body ?: return@withContext emptyList()
+            try {
+                json.decodeFromStream(ListSerializer(ser), body.byteStream())
+            } catch (e: IOException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    private fun yearIn(name: String): String? = Regex("\\((19|20)\\d{2}\\)").find(name)?.value?.trim('(', ')')
+
     /** Logo URLs may come back relative to the server; make them absolute. */
     fun absoluteUrl(cfg: ServerConfig, url: String?): String? = when {
         url.isNullOrBlank() -> null
@@ -127,3 +256,49 @@ class XtreamApi(
 
 /** Xtream servers send numbers as numbers or strings; read both. */
 private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+/** backdrop_path is a list on most servers and a plain string on some. */
+private fun JsonElement?.firstString(): String? = when (this) {
+    is JsonArray -> firstOrNull().str()
+    else -> str()
+}?.takeIf { it.isNotBlank() }
+
+// Only the fields TerryTV uses are read; everything else in each entry is skipped.
+// Fields are kept as JSON values because servers mix numbers, strings and nulls.
+
+@Serializable
+private class CategoryDto(
+    val category_id: JsonElement? = null,
+    val category_name: JsonElement? = null,
+) {
+    fun toCategory(): Category? {
+        val id = category_id.str() ?: return null
+        return Category(id, category_name.str()?.trim().orEmpty().ifEmpty { "Category $id" })
+    }
+}
+
+@Serializable
+private class VodDto(
+    val stream_id: JsonElement? = null,
+    val name: JsonElement? = null,
+    val stream_icon: JsonElement? = null,
+    val category_id: JsonElement? = null,
+    val rating: JsonElement? = null,
+    val year: JsonElement? = null,
+    val container_extension: JsonElement? = null,
+    val added: JsonElement? = null,
+)
+
+@Serializable
+private class SeriesDto(
+    val series_id: JsonElement? = null,
+    val name: JsonElement? = null,
+    val cover: JsonElement? = null,
+    val plot: JsonElement? = null,
+    val rating: JsonElement? = null,
+    val year: JsonElement? = null,
+    val releaseDate: JsonElement? = null,
+    val releasedate: JsonElement? = null,
+    val category_id: JsonElement? = null,
+    val last_modified: JsonElement? = null,
+)

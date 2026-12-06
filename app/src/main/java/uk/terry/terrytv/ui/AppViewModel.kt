@@ -29,8 +29,42 @@ import uk.terry.terrytv.data.key
 import uk.terry.terrytv.data.nowNext
 import uk.terry.terrytv.data.qualityRank
 import uk.terry.terrytv.data.upcoming
+import uk.terry.terrytv.data.Episode
+import uk.terry.terrytv.data.MovieDetail
+import uk.terry.terrytv.data.ResumePoint
+import uk.terry.terrytv.data.SeriesDetail
+import uk.terry.terrytv.data.SeriesItem
+import uk.terry.terrytv.data.VodCache
+import uk.terry.terrytv.data.VodItem
+import uk.terry.terrytv.data.VodRepository
+import uk.terry.terrytv.data.episodeKey
+import uk.terry.terrytv.data.movieKey
 
-enum class Screen { Loading, Settings, Home, Guide, Player }
+enum class Screen { Loading, Settings, Home, Guide, Player, Films, Series, VodDetail, VodPlayer }
+
+/** Which VOD list a screen shows (v0.4). */
+enum class VodKind { Films, Series }
+
+const val VOD_SEARCH = "__search"
+const val VOD_CONTINUE = "__continue"
+const val VOD_NEW = "__new"
+
+/** The film or series open on the details screen. */
+sealed interface VodTarget {
+    data class Film(val item: VodItem) : VodTarget
+    data class Show(val item: SeriesItem) : VodTarget
+}
+
+/** What the VOD player is playing. */
+data class VodPlay(
+    val url: String,
+    val title: String,
+    val subtitle: String?,
+    val key: String,
+    val startAtMs: Long,
+    val seriesId: Int? = null,
+    val episode: Episode? = null,
+)
 
 const val CAT_FAVOURITES = "__favourites"
 const val CAT_RECENT = "__recent"
@@ -40,6 +74,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = SettingsStore(app)
     private val repo = ChannelRepository(app, api)
     private val guideRepo = GuideRepository(app, api)
+    private val vodRepo = VodRepository(app, api)
 
     private val _screen = MutableStateFlow(Screen.Loading)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -152,7 +187,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var lastFocusedId: Int? = null
         private set
 
+    // ---- Films and series state (v0.4) ---------------------------------------------------------
+
+    val vodData: StateFlow<VodCache?> = vodRepo.data
+    val vodRefreshing: StateFlow<Boolean> = vodRepo.refreshing
+    val hasFilms: StateFlow<Boolean> = vodRepo.data.map { !it?.movies.isNullOrEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val hasSeries: StateFlow<Boolean> = vodRepo.data.map { !it?.series.isNullOrEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val resumePoints: StateFlow<List<ResumePoint>> = settings.resumePoints
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _vodCategory = MutableStateFlow<Map<VodKind, String>>(emptyMap())
+    val vodCategory: StateFlow<Map<VodKind, String>> = _vodCategory.asStateFlow()
+    private val _vodQuery = MutableStateFlow<Map<VodKind, String>>(emptyMap())
+    val vodQuery: StateFlow<Map<VodKind, String>> = _vodQuery.asStateFlow()
+
+    /** Item to put focus back on when returning to a grid. */
+    val vodLastFocused = mutableMapOf<VodKind, Int>()
+
+    private val _vodTarget = MutableStateFlow<VodTarget?>(null)
+    val vodTarget: StateFlow<VodTarget?> = _vodTarget.asStateFlow()
+    private val _movieDetail = MutableStateFlow<MovieDetail?>(null)
+    val movieDetail: StateFlow<MovieDetail?> = _movieDetail.asStateFlow()
+    private val _seriesDetail = MutableStateFlow<SeriesDetail?>(null)
+    val seriesDetail: StateFlow<SeriesDetail?> = _seriesDetail.asStateFlow()
+    private val _detailError = MutableStateFlow<String?>(null)
+    val detailError: StateFlow<String?> = _detailError.asStateFlow()
+
+    private val _vodPlay = MutableStateFlow<VodPlay?>(null)
+    val vodPlay: StateFlow<VodPlay?> = _vodPlay.asStateFlow()
+
     init {
+        viewModelScope.launch { vodRepo.loadCache() }
         viewModelScope.launch {
             repo.loadCache()
             guideRepo.loadCache()
@@ -187,6 +254,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshInBackground(cfg: ServerConfig, force: Boolean) {
         repo.refresh(cfg, force)
         guideRepo.refresh(cfg, repo.data.value?.channels.orEmpty(), force)
+        vodRepo.refresh(cfg, force) // last, and quietly: live TV always comes first
     }
 
     private fun prettyCategory(name: String) = name.replace(Regex("^[A-Z]{2,3}\\s*\\|\\s*"), "").trim()
@@ -439,10 +507,187 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (changed) {
                 repo.clear()
                 guideRepo.clear()
+                vodRepo.clear()
             }
             _screen.value = Screen.Home
             viewModelScope.launch { refreshInBackground(cfg, force = true) }
         }
         return status
+    }
+
+    // ---- Films and series (v0.4) --------------------------------------------------------------
+
+    fun openVod(kind: VodKind) {
+        _screen.value = if (kind == VodKind.Films) Screen.Films else Screen.Series
+    }
+
+    fun selectVodCategory(kind: VodKind, id: String) {
+        if (_vodCategory.value[kind] == id) return
+        _vodCategory.value = _vodCategory.value + (kind to id)
+    }
+
+    fun setVodQuery(kind: VodKind, q: String) {
+        _vodQuery.value = _vodQuery.value + (kind to q)
+    }
+
+    /** Rail entries for a VOD screen: Search, Continue watching (when there is any), New, then categories. */
+    fun vodRail(kind: VodKind, data: VodCache?, resume: List<ResumePoint>): List<CategoryRow> {
+        if (data == null) return emptyList()
+        val (cats, counts) = if (kind == VodKind.Films) {
+            data.movieCategories to data.movies.groupingBy { it.categoryId }.eachCount()
+        } else {
+            data.seriesCategories to data.series.groupingBy { it.categoryId }.eachCount()
+        }
+        val cont = continueCount(kind, data, resume)
+        return buildList {
+            add(CategoryRow(VOD_SEARCH, "Search", 0))
+            if (cont > 0) add(CategoryRow(VOD_CONTINUE, "Continue watching", cont))
+            add(CategoryRow(VOD_NEW, "Recently added", minOf(NEW_COUNT, counts.values.sum())))
+            cats.forEach { c -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
+        }
+    }
+
+    private fun continueCount(kind: VodKind, data: VodCache, resume: List<ResumePoint>): Int =
+        if (kind == VodKind.Films) continueFilms(data, resume).size else continueSeries(data, resume).size
+
+    private fun continueFilms(data: VodCache, resume: List<ResumePoint>): List<VodItem> {
+        val byId = data.movies.associateBy { it.id }
+        return resume.filter { it.key.startsWith("m:") }.mapNotNull { r -> r.key.removePrefix("m:").toIntOrNull()?.let { byId[it] } }
+    }
+
+    private fun continueSeries(data: VodCache, resume: List<ResumePoint>): List<SeriesItem> {
+        val byId = data.series.associateBy { it.id }
+        return resume.mapNotNull { it.seriesId }.distinct().mapNotNull { byId[it] }
+    }
+
+    fun filmsFor(cat: String?, data: VodCache?, resume: List<ResumePoint>, query: String): List<VodItem> {
+        if (data == null) return emptyList()
+        return when (cat) {
+            VOD_SEARCH -> searchIn(data.movies, query) { it.name }
+            VOD_CONTINUE -> continueFilms(data, resume)
+            VOD_NEW, null -> data.movies.sortedByDescending { it.added }.take(NEW_COUNT)
+            else -> data.movies.filter { it.categoryId == cat }
+        }
+    }
+
+    fun seriesFor(cat: String?, data: VodCache?, resume: List<ResumePoint>, query: String): List<SeriesItem> {
+        if (data == null) return emptyList()
+        return when (cat) {
+            VOD_SEARCH -> searchIn(data.series, query) { it.name }
+            VOD_CONTINUE -> continueSeries(data, resume)
+            VOD_NEW, null -> data.series.sortedByDescending { it.added }.take(NEW_COUNT)
+            else -> data.series.filter { it.categoryId == cat }
+        }
+    }
+
+    private fun <T> searchIn(list: List<T>, query: String, name: (T) -> String): List<T> {
+        val q = query.trim().lowercase()
+        if (q.length < 2) return emptyList()
+        val words = q.split(Regex("\\s+"))
+        return list.filter { item -> val n = name(item).lowercase(); words.all { it in n } }
+            .sortedBy { name(it).lowercase().indexOf(words.first()) }
+            .take(SEARCH_LIMIT)
+    }
+
+    fun resumeFor(key: String): ResumePoint? = resumePoints.value.firstOrNull { it.key == key }
+
+    /** The episode to offer first for a series: the one last watched, else the first. */
+    fun continueEpisode(series: SeriesItem, detail: SeriesDetail): Episode? {
+        val all = detail.seasons.values.flatten()
+        val last = resumePoints.value.firstOrNull { it.seriesId == series.id } ?: return all.firstOrNull()
+        return all.firstOrNull { episodeKey(it.id) == last.key } ?: all.firstOrNull()
+    }
+
+    fun openFilm(item: VodItem) {
+        _vodTarget.value = VodTarget.Film(item)
+        _movieDetail.value = null
+        _detailError.value = null
+        _screen.value = Screen.VodDetail
+        val cfg = _config.value ?: return
+        viewModelScope.launch {
+            _movieDetail.value = runCatching { api.movieDetail(cfg, item.id) }.getOrNull()
+        }
+    }
+
+    fun openSeries(item: SeriesItem) {
+        val sameShow = (_vodTarget.value as? VodTarget.Show)?.item?.id == item.id
+        _vodTarget.value = VodTarget.Show(item)
+        if (!sameShow) _seriesDetail.value = null
+        _detailError.value = null
+        _screen.value = Screen.VodDetail
+        val cfg = _config.value ?: return
+        viewModelScope.launch {
+            try {
+                _seriesDetail.value = api.seriesDetail(cfg, item.id)
+            } catch (e: Exception) {
+                if (_seriesDetail.value == null) _detailError.value = e.message ?: "Could not load episodes"
+            }
+        }
+    }
+
+    /** Back from the details screen to the grid it came from. */
+    fun closeVodDetail() {
+        _screen.value = if (_vodTarget.value is VodTarget.Show) Screen.Series else Screen.Films
+    }
+
+    fun playFilm(item: VodItem, fromStart: Boolean) {
+        val cfg = _config.value ?: return
+        val key = movieKey(item.id)
+        val start = if (fromStart) 0L else resumeFor(key)?.positionMs ?: 0L
+        _vodPlay.value = VodPlay(api.movieUrl(cfg, item), item.name, item.year, key, start)
+        _screen.value = Screen.VodPlayer
+    }
+
+    fun playEpisode(series: SeriesItem, ep: Episode, fromStart: Boolean) {
+        val cfg = _config.value ?: return
+        val key = episodeKey(ep.id)
+        val start = if (fromStart) 0L else resumeFor(key)?.positionMs ?: 0L
+        _vodPlay.value = VodPlay(
+            url = api.episodeUrl(cfg, ep),
+            title = series.name,
+            subtitle = "S${ep.season} E${ep.num}  ${ep.title}",
+            key = key,
+            startAtMs = start,
+            seriesId = series.id,
+            episode = ep,
+        )
+        _screen.value = Screen.VodPlayer
+    }
+
+    /** Called every few seconds and on exit. Near the end counts as watched and clears the point. */
+    fun saveVodPosition(play: VodPlay, positionMs: Long, durationMs: Long) {
+        if (positionMs < 15_000 && play.startAtMs == 0L) return
+        val finished = durationMs > 0 && (durationMs - positionMs < 120_000 || positionMs > durationMs * 0.95)
+        viewModelScope.launch {
+            settings.setResume(play.key, if (finished) null else positionMs, durationMs, play.seriesId)
+        }
+    }
+
+    /** Playback reached the end: next episode for a series, otherwise back to the details. */
+    fun onVodEnded() {
+        val play = _vodPlay.value ?: return
+        viewModelScope.launch { settings.setResume(play.key, null, 0, play.seriesId) }
+        val ep = play.episode
+        val show = (_vodTarget.value as? VodTarget.Show)?.item
+        val all = _seriesDetail.value?.seasons?.values?.flatten().orEmpty()
+        val next = ep?.let { e -> all.getOrNull(all.indexOfFirst { it.id == e.id } + 1) }
+        if (next != null && show != null) {
+            playEpisode(show, next, fromStart = true)
+            showToast("Next: S${next.season} E${next.num}  ${next.title}")
+        } else {
+            closeVodPlayer()
+        }
+    }
+
+    fun closeVodPlayer() {
+        _vodPlay.value = null
+        _screen.value = if (_vodTarget.value != null) Screen.VodDetail else Screen.Films
+    }
+
+    fun posterUrl(url: String?): String? = imageUrl(url)
+
+    private companion object {
+        const val NEW_COUNT = 120
+        const val SEARCH_LIMIT = 150
     }
 }

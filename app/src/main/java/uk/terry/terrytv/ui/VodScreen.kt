@@ -1,0 +1,489 @@
+@file:OptIn(ExperimentalTvMaterial3Api::class)
+
+package uk.terry.terrytv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
+import uk.terry.terrytv.data.Episode
+import uk.terry.terrytv.data.SeriesItem
+import uk.terry.terrytv.data.VodItem
+import uk.terry.terrytv.data.episodeKey
+import uk.terry.terrytv.data.movieKey
+import androidx.compose.material3.Text as M3Text
+
+/** One poster in a grid: a film or a series, shown the same way. */
+private data class Poster(
+    val id: Int,
+    val name: String,
+    val image: String?,
+    val year: String?,
+    val rating: String?,
+    val progress: Float?,
+)
+
+/** Films or Series: category rail on the left, poster grid on the right (v0.4). */
+@Composable
+fun VodScreen(vm: AppViewModel, kind: VodKind) {
+    val data by vm.vodData.collectAsState()
+    val refreshing by vm.vodRefreshing.collectAsState()
+    val resume by vm.resumePoints.collectAsState()
+    val selectedMap by vm.vodCategory.collectAsState()
+    val queryMap by vm.vodQuery.collectAsState()
+
+    val rail = remember(kind, data, resume) { vm.vodRail(kind, data, resume) }
+    val selected = selectedMap[kind]?.takeIf { s -> rail.any { it.id == s } }
+        ?: rail.firstOrNull { it.id == VOD_CONTINUE }?.id
+        ?: VOD_NEW
+    val query = queryMap[kind].orEmpty()
+
+    val films = remember(kind, data, resume, selected, query) {
+        if (kind == VodKind.Films) vm.filmsFor(selected, data, resume, query) else emptyList()
+    }
+    val shows = remember(kind, data, resume, selected, query) {
+        if (kind == VodKind.Series) vm.seriesFor(selected, data, resume, query) else emptyList()
+    }
+    val posters = remember(films, shows, resume) {
+        val byKey = resume.associateBy { it.key }
+        if (kind == VodKind.Films) {
+            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction) }
+        } else {
+            val seriesWithResume = resume.mapNotNull { it.seriesId }.toSet()
+            shows.map { Poster(it.id, it.name, vm.posterUrl(it.cover), it.year, it.rating, if (it.id in seriesWithResume) -1f else null) }
+        }
+    }
+
+    val gridState = rememberLazyGridState()
+    val targetFocus = remember { FocusRequester() }
+    val targetIndex = posters.indexOfFirst { it.id == vm.vodLastFocused[kind] }.coerceAtLeast(0)
+
+    BackHandler { vm.goHome() }
+
+    Column(Modifier.fillMaxSize().background(TT.Bg)) {
+        AppHeader(vm, if (kind == VodKind.Films) Tab.Films else Tab.Series)
+
+        if (data == null || rail.isEmpty()) {
+            CenterMessage(
+                if (refreshing) "Loading ${kind.name.lowercase()}…" else "No ${kind.name.lowercase()} on this server",
+                Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            Row(
+                Modifier.weight(1f).fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                LazyColumn(Modifier.width(156.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    items(rail, key = { it.id }) { cat ->
+                        val isSel = cat.id == selected
+                        TvTile(
+                            onClick = { vm.selectVodCategory(kind, cat.id) },
+                            selected = isSel,
+                            selectedColor = TT.Accent,
+                            radius = 8.dp,
+                            modifier = Modifier.fillMaxWidth().onFocusChanged {
+                                if (it.isFocused) vm.selectVodCategory(kind, cat.id)
+                            },
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val icon = when (cat.id) {
+                                    VOD_SEARCH -> "⌕ "
+                                    VOD_CONTINUE -> "▶ "
+                                    else -> ""
+                                }
+                                Text(
+                                    icon + cat.name,
+                                    color = if (isSel) Color.White else TT.Soft,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (cat.id != VOD_SEARCH) {
+                                    Text("${cat.count}", color = if (isSel) Color.White else TT.Dim, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (selected == VOD_SEARCH) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { vm.setVodQuery(kind, it) },
+                            label = { M3Text("Search ${kind.name.lowercase()}") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TT.Text,
+                                unfocusedTextColor = TT.Text,
+                                focusedBorderColor = TT.Accent,
+                                unfocusedBorderColor = TT.Track,
+                                focusedLabelColor = TT.Accent,
+                                unfocusedLabelColor = TT.Muted,
+                                cursorColor = TT.Accent,
+                                focusedContainerColor = TT.CardFocus,
+                                unfocusedContainerColor = TT.Card,
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        )
+                    }
+                    if (posters.isEmpty()) {
+                        val msg = when (selected) {
+                            VOD_SEARCH -> if (query.trim().length < 2) "Type at least two letters" else "Nothing found for \"$query\""
+                            else -> "Nothing here yet"
+                        }
+                        CenterMessage(msg, Modifier.fillMaxSize())
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(6),
+                            state = gridState,
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            itemsIndexed(posters, key = { _, p -> p.id }) { i, p ->
+                                PosterTile(
+                                    p = p,
+                                    onClick = {
+                                        vm.vodLastFocused[kind] = p.id
+                                        if (kind == VodKind.Films) films.getOrNull(i)?.let { vm.openFilm(it) }
+                                        else shows.getOrNull(i)?.let { vm.openSeries(it) }
+                                    },
+                                    modifier = Modifier
+                                        .then(if (i == targetIndex) Modifier.focusRequester(targetFocus) else Modifier)
+                                        .onFocusChanged { if (it.isFocused) vm.vodLastFocused[kind] = p.id },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        KeyHints("OK" to "Open", "Left" to "Categories", "Back" to "Live TV")
+    }
+
+    // On opening (and coming back from a film or series): focus the grid, on the last item opened.
+    var focusedOnce by remember(kind) { mutableStateOf(false) }
+    LaunchedEffect(kind, posters.isNotEmpty()) {
+        if (!focusedOnce && posters.isNotEmpty()) {
+            focusedOnce = true
+            delay(150)
+            runCatching { gridState.scrollToItem(targetIndex) }
+            delay(50)
+            runCatching { targetFocus.requestFocus() }
+        }
+    }
+}
+
+@Composable
+private fun PosterTile(p: Poster, onClick: () -> Unit, modifier: Modifier) {
+    TvTile(
+        onClick = onClick,
+        radius = 8.dp,
+        restColor = TT.Card,
+        focusedColor = TT.CardFocus,
+        glow = true,
+        modifier = modifier,
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(TT.Raised)) {
+                Text(
+                    p.name,
+                    color = TT.Soft,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp),
+                )
+                if (p.image != null) {
+                    AsyncImage(model = p.image, contentDescription = p.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                when {
+                    p.progress != null && p.progress > 0f -> ProgressTrack(p.progress, TT.Accent, Modifier.fillMaxWidth().align(Alignment.BottomCenter))
+                    p.progress != null -> Text(
+                        "WATCHING",
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp)
+                            .background(TT.Accent, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Column(Modifier.padding(horizontal = 6.dp, vertical = 5.dp)) {
+                Text(p.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(p.year, p.rating?.let { "★ $it" }).joinToString("  ")
+                Text(meta.ifEmpty { " " }, color = TT.Dim, fontSize = 9.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Details for a film (Play / Resume) or a series (seasons and episodes). */
+@Composable
+fun VodDetailScreen(vm: AppViewModel) {
+    val target by vm.vodTarget.collectAsState()
+    BackHandler { vm.closeVodDetail() }
+    when (val t = target) {
+        is VodTarget.Film -> FilmDetail(vm, t.item)
+        is VodTarget.Show -> SeriesDetailView(vm, t.item)
+        null -> CenterMessage("Nothing selected", Modifier.fillMaxSize().background(TT.Bg))
+    }
+}
+
+@Composable
+private fun DetailBackdrop(image: String?) {
+    Box(Modifier.fillMaxSize()) {
+        if (image != null) {
+            AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to TT.Bg, 0.5f to TT.Bg.copy(alpha = 0.9f), 1f to TT.Bg.copy(alpha = 0.35f))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to TT.Bg)))
+    }
+}
+
+@Composable
+private fun PosterImage(url: String?, name: String, w: Int) {
+    Box(
+        Modifier.size(w.dp, (w * 1.5f).dp).clip(RoundedCornerShape(10.dp)).background(TT.Raised),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(name, color = TT.Soft, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp))
+        if (url != null) AsyncImage(model = url, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun ActionButton(text: String, primary: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    TvTile(
+        onClick = onClick,
+        selected = primary,
+        selectedColor = Color.White,
+        restColor = TT.Raised,
+        radius = 8.dp,
+        modifier = modifier,
+    ) {
+        Text(
+            text,
+            color = if (primary) TT.Bg else TT.Text,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+        )
+    }
+}
+
+private fun mmss(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+@Composable
+private fun FilmDetail(vm: AppViewModel, item: VodItem) {
+    val detail by vm.movieDetail.collectAsState()
+    val resumeList by vm.resumePoints.collectAsState()
+    val resume = resumeList.firstOrNull { it.key == movieKey(item.id) }
+    val firstFocus = remember { FocusRequester() }
+
+    Box(Modifier.fillMaxSize().background(TT.Bg)) {
+        DetailBackdrop(vm.posterUrl(detail?.backdrop) ?: vm.posterUrl(item.poster))
+        Row(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 36.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            PosterImage(vm.posterUrl(item.poster), item.name, 200)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(item.name, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(item.year, item.rating?.let { "★ $it" }, detail?.duration, detail?.genre).filter { it.isNotBlank() }
+                if (meta.isNotEmpty()) Text(meta.joinToString("   ·   "), color = TT.Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    detail?.plot ?: if (detail == null) "Loading details…" else "No description",
+                    color = Color(0xFFC6CEDD),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                detail?.director?.takeIf { it.isNotBlank() }?.let { Text("Director  $it", color = TT.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                detail?.cast?.takeIf { it.isNotBlank() }?.let { Text("Cast  $it", color = TT.Muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (resume != null) {
+                        ActionButton("▶  Resume from ${mmss(resume.positionMs)}", true, { vm.playFilm(item, fromStart = false) }, Modifier.focusRequester(firstFocus))
+                        ActionButton("Play from start", false, { vm.playFilm(item, fromStart = true) })
+                    } else {
+                        ActionButton("▶  Play", true, { vm.playFilm(item, fromStart = true) }, Modifier.focusRequester(firstFocus))
+                    }
+                }
+                if (resume != null) ProgressTrack(resume.fraction, TT.Accent, Modifier.width(280.dp))
+            }
+        }
+    }
+    LaunchedEffect(item.id) {
+        delay(100)
+        runCatching { firstFocus.requestFocus() }
+    }
+}
+
+@Composable
+private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
+    val detail by vm.seriesDetail.collectAsState()
+    val error by vm.detailError.collectAsState()
+    val resumeList by vm.resumePoints.collectAsState()
+    val byKey = remember(resumeList) { resumeList.associateBy { it.key } }
+
+    val d = detail
+    val seasons = d?.seasons?.keys?.toList().orEmpty()
+    val start = remember(d) { d?.let { vm.continueEpisode(show, it) } }
+    var season by remember(d) { mutableIntStateOf(start?.season ?: seasons.firstOrNull() ?: 1) }
+    val episodes = d?.seasons?.get(season).orEmpty()
+    val startIndex = episodes.indexOfFirst { it.id == start?.id }.coerceAtLeast(0)
+    val listState = rememberLazyListState()
+    val epFocus = remember { FocusRequester() }
+    var focusedEp by remember { mutableStateOf<Episode?>(null) }
+
+    Box(Modifier.fillMaxSize().background(TT.Bg)) {
+        DetailBackdrop(vm.posterUrl(d?.backdrop) ?: vm.posterUrl(show.cover))
+        Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                PosterImage(vm.posterUrl(show.cover), show.name, 110)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(show.name, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(show.year, show.rating?.let { "★ $it" }, d?.genre, if (seasons.isNotEmpty()) "${seasons.size} season${if (seasons.size == 1) "" else "s"}" else null)
+                        .filter { it.isNotBlank() }
+                    if (meta.isNotEmpty()) Text(meta.joinToString("   ·   "), color = TT.Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        focusedEp?.plot ?: d?.plot ?: show.plot ?: "",
+                        color = Color(0xFFC6CEDD),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            when {
+                d == null && error != null -> CenterMessage(error!!, Modifier.fillMaxWidth().weight(1f))
+                d == null -> CenterMessage("Loading episodes…", Modifier.fillMaxWidth().weight(1f))
+                seasons.isEmpty() -> CenterMessage("No episodes on the server yet", Modifier.fillMaxWidth().weight(1f))
+                else -> {
+                    if (seasons.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(seasons) { s ->
+                                TvTile(
+                                    onClick = { season = s },
+                                    selected = s == season,
+                                    selectedColor = TT.Accent,
+                                    radius = 999.dp,
+                                    modifier = Modifier.onFocusChanged { if (it.isFocused) season = s },
+                                ) {
+                                    Text(
+                                        "Season $s",
+                                        color = if (s == season) Color.White else TT.Soft,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        itemsIndexed(episodes, key = { _, e -> e.id }) { i, ep ->
+                            val r = byKey[episodeKey(ep.id)]
+                            TvTile(
+                                onClick = { vm.playEpisode(show, ep, fromStart = false) },
+                                onLongClick = { vm.playEpisode(show, ep, fromStart = true) },
+                                radius = 8.dp,
+                                restColor = TT.Card.copy(alpha = 0.92f),
+                                focusedColor = TT.CardFocus,
+                                glow = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (i == startIndex) Modifier.focusRequester(epFocus) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) focusedEp = ep },
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("E${ep.num}", fontFamily = Mono, color = TT.Soft, fontSize = 12.sp, modifier = Modifier.width(44.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(ep.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (r != null) ProgressTrack(r.fraction, TT.Accent, Modifier.fillMaxWidth())
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    val right = when {
+                                        r != null -> "Resume ${mmss(r.positionMs)}"
+                                        ep.durationSecs > 0 -> "${ep.durationSecs / 60} min"
+                                        else -> ""
+                                    }
+                                    Text(right, color = if (r != null) TT.Accent else TT.Dim, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            KeyHints("OK" to "Play / resume", "Hold OK" to "Play from start", "Back" to "Series")
+        }
+    }
+
+    LaunchedEffect(d) {
+        if (d != null && episodes.isNotEmpty()) {
+            delay(120)
+            runCatching { listState.scrollToItem((startIndex - 1).coerceAtLeast(0)) }
+            delay(50)
+            runCatching { epFocus.requestFocus() }
+        }
+    }
+}

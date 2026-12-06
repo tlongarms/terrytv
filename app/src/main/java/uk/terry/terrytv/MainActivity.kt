@@ -37,6 +37,10 @@ import uk.terry.terrytv.ui.Screen
 import uk.terry.terrytv.ui.SettingsScreen
 import uk.terry.terrytv.ui.TT
 import uk.terry.terrytv.ui.TerryTvTheme
+import uk.terry.terrytv.ui.VodDetailScreen
+import uk.terry.terrytv.ui.VodKind
+import uk.terry.terrytv.ui.VodPlayerScreen
+import uk.terry.terrytv.ui.VodScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -87,7 +91,9 @@ fun TerryTvApp(vm: AppViewModel) {
             .onPreviewKeyEvent { ev ->
                 if (screen == Screen.Settings || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val code = ev.nativeKeyEvent.keyCode
-                val digit = when (code) {
+                // Channel numbers only on the live TV screens; Films and Series keep digits for search (v0.4).
+                val numbersOn = screen == Screen.Home || screen == Screen.Guide || screen == Screen.Player
+                val digit = if (!numbersOn) null else when (code) {
                     in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 -> code - AndroidKeyEvent.KEYCODE_0
                     in AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9 -> code - AndroidKeyEvent.KEYCODE_NUMPAD_0
                     else -> null
@@ -124,6 +130,10 @@ fun TerryTvApp(vm: AppViewModel) {
             Screen.Home -> HomeScreen(vm)
             Screen.Guide -> GuideScreen(vm)
             Screen.Player -> PlayerScreen(vm)
+            Screen.Films -> VodScreen(vm, VodKind.Films)
+            Screen.Series -> VodScreen(vm, VodKind.Series)
+            Screen.VodDetail -> VodDetailScreen(vm)
+            Screen.VodPlayer -> VodPlayerScreen(vm)
         }
 
         toast?.let { msg ->
