@@ -58,6 +58,10 @@ fun TerryTvApp(vm: AppViewModel) {
     val screen by vm.screen.collectAsState()
     val toast by vm.toast.collectAsState()
     val reminder by vm.dueReminder.collectAsState()
+    val update by vm.updateOffer.collectAsState()
+    val updateStatus by vm.updateStatus.collectAsState()
+    // The update offer shows on Home and Settings only, never over something being watched (v0.5).
+    val showUpdate = update != null && (screen == Screen.Home || screen == Screen.Settings)
 
     // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
     var digits by remember { mutableStateOf("") }
@@ -89,6 +93,12 @@ fun TerryTvApp(vm: AppViewModel) {
             .fillMaxSize()
             .background(TT.Bg)
             .onPreviewKeyEvent { ev ->
+                if (showUpdate && ev.type == KeyEventType.KeyDown) {
+                    when (ev.nativeKeyEvent.keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> { vm.installUpdate(); return@onPreviewKeyEvent true }
+                        AndroidKeyEvent.KEYCODE_BACK -> { vm.dismissUpdate(); return@onPreviewKeyEvent true }
+                    }
+                }
                 if (screen == Screen.Settings || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val code = ev.nativeKeyEvent.keyCode
                 // Channel numbers only on the live TV screens; Films and Series keep digits for search (v0.4).
@@ -146,6 +156,34 @@ fun TerryTvApp(vm: AppViewModel) {
                     .padding(top = 72.dp)
                     .background(TT.Overlay, RoundedCornerShape(10.dp))
                     .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
+
+        if (showUpdate) {
+            update?.let { u ->
+                Text(
+                    "TerryTV ${u.versionName} is available     OK  Install     Back  Later",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TT.Text,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 36.dp)
+                        .background(TT.CardFocus, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                )
+            }
+        }
+        updateStatus?.takeIf { it.startsWith("Downloading") || it.startsWith("Installing") }?.let { st ->
+            Text(
+                st,
+                fontSize = 13.sp,
+                color = TT.Text,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 28.dp, bottom = 20.dp)
+                    .background(TT.Overlay, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
 

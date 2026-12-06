@@ -9,3 +9,7 @@ captures/
 
 # Pre-filled family build login - never commit
 preset.properties
+
+# Release files and Drive ids (v0.5)
+publish/
+tools/drive-ids.properties

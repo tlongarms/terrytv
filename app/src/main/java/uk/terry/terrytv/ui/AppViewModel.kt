@@ -28,6 +28,9 @@ import uk.terry.terrytv.data.XtreamApi
 import uk.terry.terrytv.data.key
 import uk.terry.terrytv.data.nowNext
 import uk.terry.terrytv.data.qualityRank
+import uk.terry.terrytv.data.NameCleaner
+import uk.terry.terrytv.data.source
+import uk.terry.terrytv.data.versionLabel
 import uk.terry.terrytv.data.upcoming
 import uk.terry.terrytv.data.Episode
 import uk.terry.terrytv.data.MovieDetail
@@ -37,6 +40,8 @@ import uk.terry.terrytv.data.SeriesItem
 import uk.terry.terrytv.data.VodCache
 import uk.terry.terrytv.data.VodItem
 import uk.terry.terrytv.data.VodRepository
+import uk.terry.terrytv.update.UpdateInfo
+import uk.terry.terrytv.update.Updater
 import uk.terry.terrytv.data.episodeKey
 import uk.terry.terrytv.data.movieKey
 
@@ -75,6 +80,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = ChannelRepository(app, api)
     private val guideRepo = GuideRepository(app, api)
     private val vodRepo = VodRepository(app, api)
+    private val updater = Updater(app)
 
     private val _screen = MutableStateFlow(Screen.Loading)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -122,9 +128,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val variants: StateFlow<Map<Int, List<Channel>>> = repo.data.map { d ->
         d?.channels.orEmpty()
-            .groupBy { it.categoryId + "|" + it.name.lowercase().replace(Regex("[^a-z0-9]"), "") }
+            .groupBy { it.categoryId + "|" + NameCleaner.groupName(it.rawName) }
             .values
-            .map { group -> group.sortedWith(compareByDescending<Channel> { it.qualityRank }.thenBy { it.num }) }
+            // Best quality first; at equal quality the main feed before Virgin Media or backup feeds (FB2).
+            .map { group -> group.sortedWith(compareByDescending<Channel> { it.qualityRank }.thenBy { it.source != null }.thenBy { it.num }) }
             .associateBy { it.first().id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
@@ -230,6 +237,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastFocusedId = lastId
             val cfg = settings.config.first()
             _config.value = cfg
+            // A family copy's built-in login is saved on first start, so later updates (which carry no login) keep it.
+            if (cfg != null && cfg.isComplete) settings.saveConfig(cfg)
             if (cfg == null) {
                 _screen.value = Screen.Settings
             } else {
@@ -244,6 +253,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshInBackground(cfg, force = oldCache)
             }
         }
+        // Update check shortly after start, then twice a day while running (v0.5).
+        viewModelScope.launch {
+            delay(20_000)
+            while (true) {
+                checkForUpdates(manual = false)
+                delay(12L * 60 * 60 * 1000)
+            }
+        }
         viewModelScope.launch {
             while (true) {
                 delay(30_000)
@@ -255,6 +272,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshInBackground(cfg: ServerConfig, force: Boolean) {
         repo.refresh(cfg, force)
+        // Family copies talk to the provider directly: if it cannot be reached, see whether it has moved (v0.5).
+        if (repo.lastError.value != null && updater.isFamily) {
+            if (checkForUpdates(manual = false)) return
+        }
         guideRepo.refresh(cfg, repo.data.value?.channels.orEmpty(), force)
         vodRepo.refresh(cfg, force) // last, and quietly: live TV always comes first
     }
@@ -287,12 +308,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Lower versions available, for the "+ SD" label. */
     fun otherQualities(channel: Channel): String? =
-        variantsOf(channel).drop(1).mapNotNull { it.quality }.distinct().takeIf { it.isNotEmpty() }?.joinToString(" ") { "+ $it" }
+        variantsOf(channel).drop(1).mapNotNull { v -> listOfNotNull(v.quality, v.source?.let { if (it == "Virgin Media") "VM" else it }).joinToString(" ").ifEmpty { null } }
+            .distinct().takeIf { it.isNotEmpty() }?.joinToString(" ") { "+ $it" }
 
     private fun preferredVariant(primary: Channel): Channel {
         val list = variantsOf(primary)
         val pref = qualityPrefs.value[primary.key] ?: return list.first()
-        return list.firstOrNull { (it.quality ?: it.rawName) == pref } ?: list.first()
+        return list.firstOrNull { it.versionLabel == pref } ?: list.firstOrNull { (it.quality ?: it.rawName) == pref } ?: list.first()
     }
 
     /** User picked a version in the player menu; remembered for this channel. */
@@ -301,7 +323,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _playingVariant.value = variant
         val best = variantsOf(primary).first()
         viewModelScope.launch {
-            settings.setQualityPref(primary.key, if (variant.id == best.id) null else (variant.quality ?: variant.rawName))
+            settings.setQualityPref(primary.key, if (variant.id == best.id) null else variant.versionLabel)
         }
     }
 
@@ -700,5 +722,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val NEW_COUNT = 120
         const val SEARCH_LIMIT = 150
+    }
+
+    // ---- Updates and server address (v0.5) -------------------------------------------------------
+
+    private val _updateOffer = MutableStateFlow<UpdateInfo?>(null)
+    val updateOffer: StateFlow<UpdateInfo?> = _updateOffer.asStateFlow()
+    private val _updateStatus = MutableStateFlow<String?>(null)
+    val updateStatus: StateFlow<String?> = _updateStatus.asStateFlow()
+    private var installing = false
+
+    val versionName: String = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName
+    }.getOrNull() ?: ""
+
+    /**
+     * Reads terrytv.json from Drive. Offers an update when there is a newer version, and for family
+     * copies follows the provider's address if it changed. Returns true if the server was switched.
+     */
+    suspend fun checkForUpdates(manual: Boolean): Boolean {
+        if (manual) _updateStatus.value = "Checking for updates…"
+        val info = try {
+            updater.fetch()
+        } catch (e: Exception) {
+            if (manual) _updateStatus.value = e.message ?: "Could not check for updates"
+            return false
+        }
+        var moved = false
+        val cfg = _config.value
+        if (updater.isFamily && cfg != null && info.server != null && info.server != cfg.base) {
+            val next = cfg.copy(server = info.server)
+            settings.saveConfig(next)
+            _config.value = next
+            showToast("The provider moved - server updated")
+            moved = true
+            viewModelScope.launch { refreshInBackground(next, force = true) }
+        }
+        val installed = runCatching { updater.installedVersionCode() }.getOrDefault(0)
+        if (info.versionCode > installed && info.apkId.isNotBlank()) {
+            _updateOffer.value = info
+            if (manual) _updateStatus.value = "Version ${info.versionName} is available"
+        } else if (manual) {
+            _updateStatus.value = "TerryTV is up to date ($versionName)"
+        }
+        return moved
+    }
+
+    fun checkForUpdatesNow() {
+        viewModelScope.launch { checkForUpdates(manual = true) }
+    }
+
+    fun dismissUpdate() {
+        _updateOffer.value = null
+    }
+
+    fun installUpdate() {
+        val info = _updateOffer.value ?: return
+        if (installing) return
+        if (!updater.canInstall()) {
+            showToast("Allow TerryTV to install apps: Settings > My Fire TV > Developer options > Install unknown apps > TerryTV")
+            updater.openInstallPermission()
+            return
+        }
+        installing = true
+        _updateOffer.value = null
+        viewModelScope.launch {
+            try {
+                _updateStatus.value = "Downloading ${info.versionName}…"
+                val apk = updater.download(info) { f -> _updateStatus.value = "Downloading ${info.versionName}… ${(f * 100).toInt()}%" }
+                _updateStatus.value = "Installing ${info.versionName}…"
+                updater.install(apk)
+                // If the Install screen is cancelled, clear the note after a while; on success the app restarts.
+                delay(30_000)
+                if (_updateStatus.value?.startsWith("Installing") == true) _updateStatus.value = null
+            } catch (e: Exception) {
+                _updateStatus.value = e.message ?: "Update failed"
+                showToast(e.message ?: "Update failed")
+            } finally {
+                installing = false
+            }
+        }
     }
 }

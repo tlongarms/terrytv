@@ -167,6 +167,18 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
+            item { SectionTitle("Updates", "TerryTV checks for a new version once in a while and offers it on the Home screen. The first time, Fire TV asks to allow TerryTV to install apps.") }
+            item {
+                val updateStatus by vm.updateStatus.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvTile(onClick = { vm.checkForUpdatesNow() }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
+                        Text("Check for updates", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
+                    Text("Version ${vm.versionName}", fontSize = 12.sp, color = TT.Muted)
+                    updateStatus?.let { Text(it, fontSize = 12.sp, color = TT.Soft) }
+                }
+            }
+
             item {
                 SectionTitle(
                     "Categories",

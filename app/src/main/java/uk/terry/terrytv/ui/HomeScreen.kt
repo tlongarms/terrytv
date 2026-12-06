@@ -238,7 +238,17 @@ private fun ChannelCard(
                     nowP != null -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(nowP.title, color = TT.Soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            nextP?.let { Text("   then ${hhmm(it.start)}", color = TT.Dim, fontSize = 11.sp, maxLines = 1) }
+                            // FB1: say what is next, not just when.
+                            nextP?.let {
+                                Text(
+                                    "   Next ${hhmm(it.start)}  ${it.title}",
+                                    color = TT.Dim,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
                         }
                         ProgressTrack(progressOf(nowP.start, nowP.stop, now), if (isFocused) TT.Accent else TT.Dim, Modifier.fillMaxWidth())
                     }

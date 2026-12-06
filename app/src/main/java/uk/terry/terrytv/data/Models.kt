@@ -105,3 +105,9 @@ val Channel.qualityRank: Int
         "SD" -> 1
         else -> 0
     }
+
+/** Feed this version comes from, such as "Virgin Media"; null for the main feed (FB2). */
+val Channel.source: String? get() = NameCleaner.source(rawName)
+
+/** How a version is named in the player menu and remembered as a choice: "HD", "HD Virgin Media". */
+val Channel.versionLabel: String get() = listOfNotNull(quality, source).joinToString(" ").ifEmpty { rawName }

@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.TrackPref
 import uk.terry.terrytv.data.SmoothPlayback
+import uk.terry.terrytv.data.source
 import uk.terry.terrytv.data.nowNext
 import java.util.Locale
 
@@ -486,7 +487,7 @@ internal fun TrackMenu(
     val choices = remember(tracks, qualities, currentVariantId, smoothSecs) {
         val out = mutableListOf<TrackChoice>()
         qualities.forEachIndexed { i, v ->
-            val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (if (i == 0) " (best)" else "")
+            val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (v.source?.let { " - $it" } ?: "") + (if (i == 0) " (best)" else "")
             out += TrackChoice(label, -1, null, 0, null, v.id == currentVariantId, variant = v)
         }
         // Live TV only: the VOD player leaves smoothSecs null (v0.4.1).
