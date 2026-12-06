@@ -32,6 +32,7 @@ class SettingsStore(private val context: Context) {
         val startOnLast = booleanPreferencesKey("start_on_last")
         val reminders = stringPreferencesKey("reminders")
         val vodResume = stringPreferencesKey("vod_resume")
+        val smoothPrefs = stringPreferencesKey("smooth_prefs")
     }
 
     /** Per channel key: the quality the user picked, for example "SD" (v0.3 merged duplicates). */
@@ -91,6 +92,23 @@ class SettingsStore(private val context: Context) {
                 listOf(it.streamId.toString(), it.start.toString(), it.title.replace(SEP_LINE, " "), it.channelName.replace(SEP_LINE, " "))
                     .joinToString(SEP_FIELD)
             }
+        }
+    }
+
+    /** Per channel key: smooth playback cushion in seconds (v0.4.1). Missing means off. */
+    val smoothPrefs: Flow<Map<String, Int>> = context.dataStore.data.map { p ->
+        split(p[Keys.smoothPrefs]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            val secs = parts.getOrNull(1)?.toIntOrNull()
+            if (parts.size == 2 && secs != null) parts[0] to secs else null
+        }.toMap()
+    }
+
+    suspend fun setSmoothPref(key: String, seconds: Int) {
+        context.dataStore.edit { p ->
+            val others = split(p[Keys.smoothPrefs]).filter { !it.startsWith(key + SEP_FIELD) }
+            val line = if (seconds > 0) key + SEP_FIELD + seconds else null
+            p[Keys.smoothPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
         }
     }
 

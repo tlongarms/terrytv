@@ -56,6 +56,7 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.TrackPref
+import uk.terry.terrytv.data.SmoothPlayback
 import uk.terry.terrytv.data.nowNext
 import java.util.Locale
 
@@ -71,6 +72,8 @@ internal data class TrackChoice(
     val selected: Boolean,
     /** Set for a quality choice: the version of the channel to switch to (v0.3). */
     val variant: Channel? = null,
+    /** Set for a smooth playback choice: cushion in seconds, 0 for off (v0.4.1). */
+    val smooth: Int? = null,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -82,8 +85,12 @@ fun PlayerScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val context = LocalContext.current
 
-    val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    // Smooth playback (v0.4.1): off builds the normal player; on builds one with a cushion.
+    val smoothMap by vm.smoothPrefs.collectAsState()
+    val smoothSecs = remember(channel?.id, smoothMap) { vm.smoothFor(channel) }
+    val player = remember(smoothSecs) { SmoothPlayback.buildPlayer(context, smoothSecs) }
+    DisposableEffect(player) { onDispose { player.release() } }
+    var bufferingNow by remember { mutableStateOf(false) }
 
     var error by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
@@ -118,6 +125,7 @@ fun PlayerScreen(vm: AppViewModel) {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                bufferingNow = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
                     error = null
                     retries = 0
@@ -152,7 +160,8 @@ fun PlayerScreen(vm: AppViewModel) {
         player.prepare()
     }
 
-    LaunchedEffect(variant?.id) {
+    LaunchedEffect(variant?.id, player) {
+        SmoothPlayback.recovered.set(0)
         val v = variant ?: return@LaunchedEffect
         error = null
         retries = 0
@@ -249,15 +258,19 @@ fun PlayerScreen(vm: AppViewModel) {
                     this.player = player
                 }
             },
+            update = { view ->
+                if (view.player !== player) view.player = player
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
         val ch = channel
-        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0)) {
+        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0 || (smoothSecs > 0 && bufferingNow))) {
             val (nowP, nextP) = remember(ch.id, now, guide) { vm.nowNextOf(ch, now) }
             val note = when {
                 error != null -> error!!
                 retries > 0 -> "Reconnecting… ($retries of $MAX_RETRIES)"
+                smoothSecs > 0 && bufferingNow -> "Smooth playback: building a $smoothSecs s cushion…"
                 backArmed -> "Press Back again for Home"
                 else -> null
             }
@@ -270,7 +283,10 @@ fun PlayerScreen(vm: AppViewModel) {
                 next = nextP?.let { "Next  ${hhmm(it.start)}  ${it.title}" },
                 note = note,
                 isError = error != null,
-                details = if (showDetails) (videoInfo ?: "Stream info not available yet") else null,
+                details = if (showDetails) {
+                    (videoInfo ?: "Stream info not available yet") +
+                        if (smoothSecs > 0) "  -  Smooth $smoothSecs s, ${SmoothPlayback.recovered.get()} drops recovered" else ""
+                } else null,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -283,8 +299,14 @@ fun PlayerScreen(vm: AppViewModel) {
             TrackMenu(
                 tracks = tracks,
                 qualities = vm.variantsOf(ch).let { list -> if (list.size > 1) list else emptyList() },
+                smoothSecs = smoothSecs,
                 currentVariantId = variant?.id,
                 onPick = { choice ->
+                    if (choice.smooth != null) {
+                        vm.setSmooth(ch, choice.smooth)
+                        menuOpen = false
+                        return@TrackMenu
+                    }
                     if (choice.variant != null) {
                         vm.chooseVariant(choice.variant)
                         menuOpen = false
@@ -364,7 +386,7 @@ private fun InfoBanner(
         Column(Modifier.width(210.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Up / Down  Channel list", fontSize = 13.sp, color = TT.Muted)
             Text("OK again  Stream info", fontSize = 13.sp, color = TT.Muted)
-            Text("Menu  Quality, audio, subtitles", fontSize = 13.sp, color = TT.Muted)
+            Text("Menu  Quality, smooth, audio, subs", fontSize = 13.sp, color = TT.Muted)
             Text("Back  Last channel", fontSize = 13.sp, color = TT.Muted)
         }
     }
@@ -423,12 +445,25 @@ private fun ZapList(vm: AppViewModel, categoryId: String?, currentId: Int, onPic
 
 /** Audio and subtitle choices from the stream (spec R3). */
 @Composable
-internal fun TrackMenu(tracks: Tracks, qualities: List<Channel>, currentVariantId: Int?, onPick: (TrackChoice) -> Unit) {
-    val choices = remember(tracks, qualities, currentVariantId) {
+internal fun TrackMenu(
+    tracks: Tracks,
+    qualities: List<Channel>,
+    currentVariantId: Int?,
+    smoothSecs: Int? = null,
+    onPick: (TrackChoice) -> Unit,
+) {
+    val choices = remember(tracks, qualities, currentVariantId, smoothSecs) {
         val out = mutableListOf<TrackChoice>()
         qualities.forEachIndexed { i, v ->
             val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (if (i == 0) " (best)" else "")
             out += TrackChoice(label, -1, null, 0, null, v.id == currentVariantId, variant = v)
+        }
+        // Live TV only: the VOD player leaves smoothSecs null (v0.4.1).
+        if (smoothSecs != null) {
+            SmoothPlayback.CHOICES.forEach { secs ->
+                val label = if (secs == 0) "Smooth playback: off (normal)" else "Smooth playback: $secs s cushion"
+                out += TrackChoice(label, -2, null, 0, null, secs == smoothSecs, smooth = secs)
+            }
         }
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             if (type == C.TRACK_TYPE_TEXT) {

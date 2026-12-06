@@ -113,6 +113,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val reminders: StateFlow<List<Reminder>> = settings.reminders
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val smoothPrefs: StateFlow<Map<String, Int>> = settings.smoothPrefs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /**
      * Duplicate channels merged (v0.3): channels in the same category with the same cleaned name
@@ -397,6 +399,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         list.removeAt(i)
         list.add(j, channel.key)
         viewModelScope.launch { settings.setFavourites(list) }
+    }
+
+    /** Smooth playback cushion for a channel in seconds; 0 is off, the normal player (v0.4.1). */
+    fun smoothFor(channel: Channel?): Int = channel?.let { smoothPrefs.value[primaryOf(it).key] } ?: 0
+
+    fun setSmooth(channel: Channel, seconds: Int) {
+        val primary = primaryOf(channel)
+        viewModelScope.launch { settings.setSmoothPref(primary.key, seconds) }
+        showToast(if (seconds > 0) "Smooth playback on for ${primary.name}: $seconds s cushion" else "Smooth playback off for ${primary.name}")
     }
 
     fun trackPrefFor(channel: Channel): TrackPref = trackPrefs.value[channel.key] ?: TrackPref()
