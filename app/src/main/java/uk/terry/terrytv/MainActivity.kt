@@ -69,7 +69,9 @@ fun TerryTvApp(vm: AppViewModel) {
     val showUpdate = update != null && (screen == Screen.Home || screen == Screen.Settings)
     // What's new after an update (v0.5.1): once, on Home, until OK or Back.
     val whatsNew by vm.whatsNew.collectAsState()
-    val showWhatsNew = whatsNew != null && screen == Screen.Home && !showUpdate
+    val showWhatsNew = whatsNew != null && (screen == Screen.Home || screen == Screen.Settings) && !showUpdate
+    // v0.5.3: hold Back anywhere to go straight Home.
+    var backHeld by remember { mutableStateOf(false) }
 
     // FB6: each time TerryTV comes back to the screen, check for updates (at most hourly) and check in.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -111,6 +113,19 @@ fun TerryTvApp(vm: AppViewModel) {
             .fillMaxSize()
             .background(TT.Bg)
             .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount > 0) {
+                        if (!backHeld && screen != Screen.Home) {
+                            backHeld = true
+                            vm.goHome()
+                        }
+                        return@onPreviewKeyEvent backHeld
+                    }
+                    if (ev.type == KeyEventType.KeyUp && backHeld) {
+                        backHeld = false
+                        return@onPreviewKeyEvent true // the long press already acted; do not also go back
+                    }
+                }
                 if (showWhatsNew) {
                     if (ev.type == KeyEventType.KeyDown) {
                         when (ev.nativeKeyEvent.keyCode) {

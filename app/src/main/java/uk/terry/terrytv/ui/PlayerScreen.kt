@@ -122,7 +122,7 @@ fun PlayerScreen(vm: AppViewModel) {
                     retries = 0
                     error = null
                 } else {
-                    error = "Channel unavailable (${e.errorCodeName})"
+                    error = friendlyError(e, live = true)
                 }
             }
 

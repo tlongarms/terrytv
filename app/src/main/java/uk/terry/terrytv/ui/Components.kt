@@ -320,3 +320,24 @@ fun StopWhenInBackground(player: androidx.media3.common.Player, live: Boolean) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 }
+
+/** Plain words for a playback problem instead of an error code (v0.5.3). */
+fun friendlyError(e: androidx.media3.common.PlaybackException, live: Boolean): String {
+    return when (e.errorCode) {
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ->
+            if (live) "This channel isn't available right now. Try again later or pick another channel."
+            else "The server can't play this right now. Try again in a little while."
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "Can't reach the server. Check the TV's internet connection."
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
+            "The stream arrived damaged. Try again, or another quality with ☰."
+        in 4000..4999 -> "This TV can't play this video format."
+        in 5000..5999 -> "This TV can't play this sound format. Try another audio track with ☰."
+        else -> if (live) "The channel stopped. Press OK to try again or pick another channel." else "Playback stopped unexpectedly. Press Back and try again."
+    }
+}

@@ -6,6 +6,13 @@ package uk.terry.terrytv.update
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        11 to ("0.5.3" to listOf(
+            "Continue watching on the Home screen, for films and series you're part-way through",
+            "Next episode counts down from 10 - OK plays it now, Back stops",
+            "Hold OK on an episode to play from the start or mark it (or the season) as watched",
+            "Your subtitle and audio choice carries on to the next film or episode",
+            "Clearer messages when something won't play, and hold Back to jump Home",
+        )),
         10 to ("0.5.2" to listOf(
             "★ Favourites is always in the Films and Series lists, ready for your first one",
             "Updates are noticed sooner, whenever you come back to TerryTV",

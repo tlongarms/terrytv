@@ -174,6 +174,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     TvTile(onClick = { vm.checkForUpdatesNow() }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
                         Text("Check for updates", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                     }
+                    TvTile(onClick = { vm.showWhatsNewNow() }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
+                        Text("What's new", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
                     Text("Version ${vm.versionName}", fontSize = 12.sp, color = TT.Muted)
                     updateStatus?.let { Text(it, fontSize = 12.sp, color = TT.Soft) }
                 }

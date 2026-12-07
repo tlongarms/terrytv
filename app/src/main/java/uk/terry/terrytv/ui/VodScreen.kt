@@ -72,6 +72,7 @@ private data class Poster(
     val progress: Float?,
     val favourite: Boolean = false,
     val isNew: Boolean = false,
+    val watched: Boolean = false,
 )
 
 /** Films or Series: category rail on the left, poster grid on the right (v0.4). */
@@ -83,6 +84,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val selectedMap by vm.vodCategory.collectAsState()
     val queryMap by vm.vodQuery.collectAsState()
     val favs by vm.vodFavourites.collectAsState()
+    val watchedSet by vm.vodWatched.collectAsState()
 
     val rail = remember(kind, data, resume, favs) { vm.vodRail(kind, data, resume) }
     val selected = selectedMap[kind]?.takeIf { s -> rail.any { it.id == s } }
@@ -96,10 +98,10 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val shows = remember(kind, data, resume, selected, query, favs) {
         if (kind == VodKind.Series) vm.seriesFor(selected, data, resume, query) else emptyList()
     }
-    val posters = remember(films, shows, resume, favs) {
+    val posters = remember(films, shows, resume, favs, watchedSet) {
         val byKey = resume.associateBy { it.key }
         if (kind == VodKind.Films) {
-            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction, favourite = "m:${it.id}" in favs) }
+            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction, favourite = "m:${it.id}" in favs, watched = movieKey(it.id) in watchedSet) }
         } else {
             val seriesWithResume = resume.mapNotNull { it.seriesId }.toSet()
             shows.map {
@@ -279,6 +281,16 @@ private fun PosterTile(p: Poster, onClick: () -> Unit, onLongClick: () -> Unit, 
                             .background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
                     )
                 }
+                if (p.watched) {
+                    Text(
+                        "✓",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                            .background(Color(0xCC1E9B5A), RoundedCornerShape(10.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
                 if (p.isNew) {
                     Text(
                         "NEW",
@@ -402,9 +414,14 @@ private fun FilmDetail(vm: AppViewModel, item: VodItem) {
                     } else {
                         ActionButton("▶  Play", true, { vm.playFilm(item, fromStart = true) }, Modifier.focusRequester(firstFocus))
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val favs by vm.vodFavourites.collectAsState()
                     val isFav = "m:${item.id}" in favs
                     ActionButton(if (isFav) "★  Favourite" else "☆  Add to favourites", false, { vm.toggleVodFavourite("m:${item.id}", item.name) })
+                    val watchedSet by vm.vodWatched.collectAsState()
+                    val filmWatched = movieKey(item.id) in watchedSet
+                    ActionButton(if (filmWatched) "✓  Watched" else "Mark as watched", false, { vm.setWatched(listOf(movieKey(item.id)), !filmWatched, item.name) })
                 }
                 if (resume != null) ProgressTrack(resume.fraction, TT.Accent, Modifier.width(280.dp))
             }
@@ -432,6 +449,11 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
     val listState = rememberLazyListState()
     val epFocus = remember { FocusRequester() }
     var focusedEp by remember { mutableStateOf<Episode?>(null) }
+    // v0.5.3: hold OK on an episode for Play from start / Mark watched / Mark season.
+    var actionEp by remember { mutableStateOf<Episode?>(null) }
+    val watched by vm.vodWatched.collectAsState()
+    val epRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var returnTo by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize().background(TT.Bg)) {
         DetailBackdrop(vm.posterUrl(d?.backdrop) ?: vm.posterUrl(show.cover))
@@ -488,7 +510,7 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                             val r = byKey[episodeKey(ep.id)]
                             TvTile(
                                 onClick = { vm.playEpisode(show, ep, fromStart = false) },
-                                onLongClick = { vm.playEpisode(show, ep, fromStart = true) },
+                                onLongClick = { actionEp = ep },
                                 radius = 8.dp,
                                 restColor = TT.Card.copy(alpha = 0.92f),
                                 focusedColor = TT.CardFocus,
@@ -496,17 +518,20 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(if (i == startIndex) Modifier.focusRequester(epFocus) else Modifier)
+                                    .focusRequester(epRequesters.getOrPut(ep.id) { FocusRequester() })
                                     .onFocusChanged { if (it.isFocused) focusedEp = ep },
                             ) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("E${ep.num}", fontFamily = Mono, color = TT.Soft, fontSize = 12.sp, modifier = Modifier.width(44.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(ep.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val isWatched = episodeKey(ep.id) in watched
+                                        Text(ep.title, color = if (isWatched) TT.Soft else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (r != null) ProgressTrack(r.fraction, TT.Accent, Modifier.fillMaxWidth())
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     val right = when {
                                         r != null -> "Resume ${mmss(r.positionMs)}"
+                                        episodeKey(ep.id) in watched -> "✓ Watched"
                                         ep.durationSecs > 0 -> "${ep.durationSecs / 60} min"
                                         else -> ""
                                     }
@@ -517,8 +542,49 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                     }
                 }
             }
-            KeyHints("OK" to "Play / resume", "Hold OK" to "Play from start", "Back" to "Series")
+            KeyHints("OK" to "Play / resume", "Hold OK" to "More options", "Back" to "Series")
         }
+
+        actionEp?.let { ep ->
+            val panelFocus = remember { FocusRequester() }
+            val epKey = episodeKey(ep.id)
+            val seasonKeys = d?.seasons?.get(ep.season).orEmpty().map { episodeKey(it.id) }
+            val seasonDone = seasonKeys.isNotEmpty() && seasonKeys.all { it in watched }
+            fun close() {
+                returnTo = ep.id
+                actionEp = null
+            }
+            BackHandler { close() }
+            Box(Modifier.fillMaxSize().background(Color(0xB3070B16)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.background(TT.Card, RoundedCornerShape(14.dp)).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("S${ep.season} E${ep.num}  ${ep.title}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ActionButton("▶  Play from start", true, { actionEp = null; vm.playEpisode(show, ep, fromStart = true) }, Modifier.focusRequester(panelFocus))
+                    ActionButton(if (epKey in watched) "Mark as not watched" else "✓  Mark as watched", false, {
+                        vm.setWatched(listOf(epKey), epKey !in watched, "S${ep.season} E${ep.num}")
+                        close()
+                    })
+                    ActionButton(if (seasonDone) "Mark season ${ep.season} as not watched" else "✓  Mark season ${ep.season} as watched", false, {
+                        vm.setWatched(seasonKeys, !seasonDone, "season ${ep.season}")
+                        close()
+                    })
+                }
+            }
+            LaunchedEffect(ep.id) {
+                delay(50)
+                runCatching { panelFocus.requestFocus() }
+            }
+        }
+    }
+
+    // Back from the options panel: focus returns to the episode it was opened on.
+    LaunchedEffect(returnTo) {
+        val id = returnTo ?: return@LaunchedEffect
+        delay(50)
+        runCatching { epRequesters[id]?.requestFocus() }
+        returnTo = null
     }
 
     LaunchedEffect(d) {

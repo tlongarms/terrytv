@@ -63,6 +63,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun VodPlayerScreen(vm: AppViewModel) {
     val play by vm.vodPlay.collectAsState()
+    val nextUp by vm.nextUp.collectAsState()
+    var countdown by remember { mutableIntStateOf(10) }
     val context = LocalContext.current
     // Providers send films and episodes through several redirects, and some hops switch between
     // http and https. The default player refuses that switch (ERROR_CODE_IO_BAD_HTTP_STATUS), so allow it.
@@ -116,7 +118,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
             }
 
             override fun onPlayerError(e: PlaybackException) {
-                error = "Could not play this (${e.errorCodeName})"
+                error = friendlyError(e, live = false)
                 overlayToken++
             }
 
@@ -132,6 +134,16 @@ fun VodPlayerScreen(vm: AppViewModel) {
     LaunchedEffect(play?.key) {
         val p = play ?: return@LaunchedEffect
         error = null
+        // v0.5.3: use the audio and subtitle language chosen last time.
+        val (aud, txt) = vm.vodTracks.value
+        val tb = player.trackSelectionParameters.buildUpon().clearOverrides()
+        aud?.let { tb.setPreferredAudioLanguage(it) }
+        when (txt) {
+            null -> Unit
+            "off" -> tb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            else -> tb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(txt)
+        }
+        player.trackSelectionParameters = tb.build()
         player.setMediaItem(MediaItem.fromUri(p.url), p.startAtMs)
         player.prepare()
         player.playWhenReady = true
@@ -157,12 +169,24 @@ fun VodPlayerScreen(vm: AppViewModel) {
         }
     }
 
+    // v0.5.3: "Next episode in 10" countdown, then it plays; OK plays now, Back cancels.
+    LaunchedEffect(nextUp) {
+        if (nextUp == null) return@LaunchedEffect
+        countdown = 10
+        while (countdown > 0) {
+            delay(1_000)
+            countdown--
+        }
+        vm.playNextUpNow()
+    }
+
     LaunchedEffect(menuOpen) {
         if (!menuOpen) runCatching { rootFocus.requestFocus() }
     }
 
     BackHandler {
         when {
+            nextUp != null -> vm.cancelNextUp()
             menuOpen -> menuOpen = false
             else -> {
                 save()
@@ -186,6 +210,11 @@ fun VodPlayerScreen(vm: AppViewModel) {
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (menuOpen) return@onPreviewKeyEvent false
+                if (nextUp != null) {
+                    val code = ev.nativeKeyEvent.keyCode
+                    if (ev.type == KeyEventType.KeyDown && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER)) vm.playNextUpNow()
+                    return@onPreviewKeyEvent code != AndroidKeyEvent.KEYCODE_BACK
+                }
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 // Held Left / Right skip further the longer they are held.
                 val repeat = ev.nativeKeyEvent.repeatCount
@@ -253,6 +282,21 @@ fun VodPlayerScreen(vm: AppViewModel) {
             }
         }
 
+        nextUp?.let { n ->
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(32.dp)
+                    .background(TT.Overlay, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Next episode in $countdown", color = TT.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("S${n.episode.season} E${n.episode.num}  ${n.episode.title}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("OK  Play now     Back  Stop", color = TT.Muted, fontSize = 12.sp)
+            }
+        }
+
         if (menuOpen) {
             TrackMenu(
                 tracks = tracks,
@@ -260,6 +304,14 @@ fun VodPlayerScreen(vm: AppViewModel) {
                 currentVariantId = null,
                 onPick = { choice ->
                     val b = player.trackSelectionParameters.buildUpon()
+                    // v0.5.3: remember the language for the next film or episode.
+                    val (aud, txt) = vm.vodTracks.value
+                    val lang = choice.language
+                    when {
+                        choice.group == null -> vm.saveVodTracks(aud, "off")
+                        choice.type == C.TRACK_TYPE_AUDIO -> vm.saveVodTracks(lang ?: aud, txt)
+                        choice.type == C.TRACK_TYPE_TEXT -> vm.saveVodTracks(aud, lang ?: txt)
+                    }
                     if (choice.group == null) {
                         b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     } else {

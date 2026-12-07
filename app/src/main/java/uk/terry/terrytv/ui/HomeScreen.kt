@@ -57,6 +57,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import uk.terry.terrytv.data.CategoryRow
 import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.key
 
@@ -72,6 +73,19 @@ fun HomeScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val favourites by vm.favourites.collectAsState()
     val guide by vm.guide.collectAsState() // recompose when the guide arrives
+    // v0.5.3: Continue watching (films and series) as an extra entry in the Home list.
+    val vodData by vm.vodData.collectAsState()
+    val resume by vm.resumePoints.collectAsState()
+    val continueItems = remember(vodData, resume) { vm.continueItems(vodData, resume) }
+    var showContinue by remember { mutableStateOf(false) }
+    val railCats = remember(categories, continueItems.size) {
+        if (continueItems.isEmpty()) categories
+        else {
+            val at = categories.indexOfFirst { it.id == CAT_RECENT }.let { if (it < 0) 0 else it + 1 }
+            categories.take(at) + CategoryRow(CAT_CONTINUE_HOME, "Continue watching", continueItems.size) + categories.drop(at)
+        }
+    }
+    val contVisible = showContinue && continueItems.isNotEmpty()
 
     var focused by remember { mutableStateOf<Channel?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
@@ -97,20 +111,25 @@ fun HomeScreen(vm: AppViewModel) {
             ) {
                 // Category pills
                 LazyColumn(Modifier.width(156.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    itemsIndexed(categories, key = { _, c -> c.id }) { _, cat ->
-                        val isSel = cat.id == selected
+                    itemsIndexed(railCats, key = { _, c -> c.id }) { _, cat ->
+                        val isCont = cat.id == CAT_CONTINUE_HOME
+                        val isSel = if (contVisible) isCont else cat.id == selected
                         TvTile(
-                            onClick = { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } },
+                            onClick = { if (!isCont) { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } } },
                             selected = isSel,
                             selectedColor = TT.Accent,
                             radius = 8.dp,
                             modifier = Modifier.fillMaxWidth().onFocusChanged {
-                                if (it.isFocused) { vm.selectCategory(cat.id); moving = null }
+                                if (it.isFocused) {
+                                    showContinue = isCont
+                                    if (!isCont) vm.selectCategory(cat.id)
+                                    moving = null
+                                }
                             },
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    (if (cat.id == CAT_FAVOURITES) "★ " else "") + cat.name,
+                                    (if (cat.id == CAT_FAVOURITES) "★ " else if (isCont) "▶ " else "") + cat.name,
                                     color = if (isSel) Color.White else TT.Soft,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -124,8 +143,14 @@ fun HomeScreen(vm: AppViewModel) {
                     }
                 }
 
-                // Channel cards
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                // Channel cards (or Continue watching, v0.5.3)
+                if (contVisible) {
+                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(continueItems, key = { _, c -> c.key }) { _, item ->
+                            ContinueCard(item, onClick = { vm.openContinue(item) })
+                        }
+                    }
+                } else Box(Modifier.weight(1f).fillMaxHeight()) {
                     if (channels.isEmpty()) {
                         val msg = when (selected) {
                             CAT_FAVOURITES -> "No favourites yet. Hold OK on any channel to add it."
@@ -381,6 +406,26 @@ private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: L
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Home's Continue watching entry id; lives only on the Home screen (v0.5.3). */
+private const val CAT_CONTINUE_HOME = "__continue_home"
+
+@Composable
+private fun ContinueCard(item: AppViewModel.ContinueItem, onClick: () -> Unit) {
+    TvTile(onClick = onClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp, 54.dp).clip(RoundedCornerShape(4.dp)).background(TT.Raised)) {
+                if (item.image != null) AsyncImage(model = item.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, color = TT.Dim, fontSize = 11.sp, maxLines = 1)
+                if (item.fraction > 0f) ProgressTrack(item.fraction, TT.Accent, Modifier.fillMaxWidth(0.6f))
             }
         }
     }

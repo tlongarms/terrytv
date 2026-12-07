@@ -238,6 +238,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _detailError = MutableStateFlow<String?>(null)
     val detailError: StateFlow<String?> = _detailError.asStateFlow()
 
+    /** Watched films and episodes (v0.5.3). */
+    val vodWatched: StateFlow<Set<String>> = settings.vodWatched
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val vodTracks: StateFlow<Pair<String?, String?>> = settings.vodTracks
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null to null)
+
+    /** Next episode waiting to start, with a countdown in the player (v0.5.3). */
+    data class NextUp(val show: SeriesItem, val episode: Episode)
+    private val _nextUp = MutableStateFlow<NextUp?>(null)
+    val nextUp: StateFlow<NextUp?> = _nextUp.asStateFlow()
+
+    /** Details opened from Home's Continue watching go back to Home. */
+    private var detailFromHome = false
+
     private val _vodPlay = MutableStateFlow<VodPlay?>(null)
     val vodPlay: StateFlow<VodPlay?> = _vodPlay.asStateFlow()
 
@@ -534,6 +548,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goHome() {
+        _nextUp.value = null
+        detailFromHome = false
         _screen.value = if (_config.value == null) Screen.Settings else Screen.Home
     }
 
@@ -688,7 +704,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.setVodFavourites(map + (key to System.currentTimeMillis() / 1000)) }
     }
 
-    fun openFilm(item: VodItem) {
+    fun openFilm(item: VodItem, fromHome: Boolean = false) {
+        detailFromHome = fromHome
         _vodTarget.value = VodTarget.Film(item)
         _movieDetail.value = null
         _detailError.value = null
@@ -699,7 +716,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openSeries(item: SeriesItem) {
+    fun openSeries(item: SeriesItem, fromHome: Boolean = false) {
+        detailFromHome = fromHome
         val sameShow = (_vodTarget.value as? VodTarget.Show)?.item?.id == item.id
         _vodTarget.value = VodTarget.Show(item)
         markFavouriteSeen("s:${item.id}")
@@ -718,6 +736,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Back from the details screen to the grid it came from. */
     fun closeVodDetail() {
+        if (detailFromHome) {
+            detailFromHome = false
+            _screen.value = Screen.Home
+            return
+        }
         _screen.value = if (_vodTarget.value is VodTarget.Show) Screen.Series else Screen.Films
     }
 
@@ -751,26 +774,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val finished = durationMs > 0 && (durationMs - positionMs < 120_000 || positionMs > durationMs * 0.95)
         viewModelScope.launch {
             settings.setResume(play.key, if (finished) null else positionMs, durationMs, play.seriesId)
+            if (finished) settings.setVodWatched(listOf(play.key), true)
         }
     }
 
     /** Playback reached the end: next episode for a series, otherwise back to the details. */
     fun onVodEnded() {
         val play = _vodPlay.value ?: return
-        viewModelScope.launch { settings.setResume(play.key, null, 0, play.seriesId) }
+        viewModelScope.launch {
+            settings.setResume(play.key, null, 0, play.seriesId)
+            settings.setVodWatched(listOf(play.key), true)
+        }
         val ep = play.episode
         val show = (_vodTarget.value as? VodTarget.Show)?.item
         val all = _seriesDetail.value?.seasons?.values?.flatten().orEmpty()
         val next = ep?.let { e -> all.getOrNull(all.indexOfFirst { it.id == e.id } + 1) }
         if (next != null && show != null) {
-            playEpisode(show, next, fromStart = true)
-            showToast("Next: S${next.season} E${next.num}  ${next.title}")
+            _nextUp.value = NextUp(show, next) // the player counts down, then plays it
         } else {
             closeVodPlayer()
         }
     }
 
+    fun playNextUpNow() {
+        val n = _nextUp.value ?: return
+        _nextUp.value = null
+        playEpisode(n.show, n.episode, fromStart = true)
+    }
+
+    fun cancelNextUp() {
+        _nextUp.value = null
+        closeVodPlayer()
+    }
+
     fun closeVodPlayer() {
+        _nextUp.value = null
         _vodPlay.value = null
         _screen.value = if (_vodTarget.value != null) Screen.VodDetail else Screen.Films
     }
@@ -892,5 +930,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 report("Started")
             }
         }
+    }
+
+    // ---- Quality of life (v0.5.3) -----------------------------------------------------------------
+
+    fun isWatched(key: String) = key in vodWatched.value
+
+    fun setWatched(keys: Collection<String>, watched: Boolean, label: String) {
+        viewModelScope.launch {
+            settings.setVodWatched(keys, watched)
+            if (watched) keys.forEach { k -> settings.setResume(k, null, 0, null) }
+        }
+        showToast(if (watched) "Marked $label as watched" else "Marked $label as not watched")
+    }
+
+    fun saveVodTracks(audio: String?, text: String?) {
+        viewModelScope.launch { settings.setVodTracks(audio, text) }
+    }
+
+    /** One entry in Home's Continue watching. */
+    data class ContinueItem(val key: String, val title: String, val subtitle: String, val image: String?, val fraction: Float, val film: VodItem?, val show: SeriesItem?)
+
+    fun continueItems(data: VodCache?, resume: List<ResumePoint>): List<ContinueItem> {
+        if (data == null) return emptyList()
+        val films = data.movies.associateBy { it.id }
+        val shows = data.series.associateBy { it.id }
+        val seenShows = mutableSetOf<Int>()
+        return resume.mapNotNull { r ->
+            when {
+                r.key.startsWith("m:") -> films[r.key.removePrefix("m:").toIntOrNull() ?: -1]?.let { f ->
+                    val left = ((r.durationMs - r.positionMs) / 60_000).coerceAtLeast(1)
+                    ContinueItem(r.key, f.name, "Film  ·  $left min left", imageUrl(f.poster), r.fraction, f, null)
+                }
+                r.seriesId != null && seenShows.add(r.seriesId) -> shows[r.seriesId]?.let { s ->
+                    ContinueItem("s:${s.id}", s.name, "Series  ·  carry on where you left off", imageUrl(s.cover), r.fraction, null, s)
+                }
+                else -> null
+            }
+        }.take(20)
+    }
+
+    fun openContinue(item: ContinueItem) {
+        item.film?.let { openFilm(it, fromHome = true) } ?: item.show?.let { openSeries(it, fromHome = true) }
+    }
+
+    /** Read the release notes again from Settings. */
+    fun showWhatsNewNow() {
+        val current = runCatching { updater.installedVersionCode() }.getOrDefault(0)
+        val notes = ReleaseNotes.since(current - 2, current)
+        if (notes.isNotEmpty()) _whatsNew.value = notes
     }
 }

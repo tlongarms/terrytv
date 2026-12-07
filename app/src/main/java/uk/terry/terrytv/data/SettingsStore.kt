@@ -36,6 +36,8 @@ class SettingsStore(private val context: Context) {
         val vodFavourites = stringPreferencesKey("vod_favourites")
         val seenVersion = intPreferencesKey("seen_version")
         val deviceName = stringPreferencesKey("device_name")
+        val vodWatched = stringPreferencesKey("vod_watched")
+        val vodTracks = stringPreferencesKey("vod_tracks")
         val checkinDay = stringPreferencesKey("checkin_day")
     }
 
@@ -128,6 +130,27 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { p ->
             p[Keys.vodFavourites] = map.entries.joinToString(SEP_LINE) { it.key + SEP_FIELD + it.value }
         }
+    }
+
+    /** Films and episodes watched to the end or marked watched (v0.5.3): "m:<id>" and "e:<id>". */
+    val vodWatched: Flow<Set<String>> = context.dataStore.data.map { split(it[Keys.vodWatched]).filter { s -> s.isNotEmpty() }.toSet() }
+
+    suspend fun setVodWatched(keys: Collection<String>, watched: Boolean) {
+        context.dataStore.edit { p ->
+            val now = split(p[Keys.vodWatched]).filter { it.isNotEmpty() }.toMutableSet()
+            if (watched) now += keys else now -= keys.toSet()
+            p[Keys.vodWatched] = now.joinToString(SEP_LINE)
+        }
+    }
+
+    /** Audio and subtitle language for films and episodes (v0.5.3): audio, text ("off" = no subtitles). */
+    val vodTracks: Flow<Pair<String?, String?>> = context.dataStore.data.map { p ->
+        val parts = p[Keys.vodTracks].orEmpty().split(SEP_FIELD)
+        parts.getOrNull(0)?.takeIf { it.isNotEmpty() } to parts.getOrNull(1)?.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun setVodTracks(audio: String?, text: String?) {
+        context.dataStore.edit { it[Keys.vodTracks] = audio.orEmpty() + SEP_FIELD + text.orEmpty() }
     }
 
     /** Name of this TV in check-ins (FB7); empty means a default from the model. */
