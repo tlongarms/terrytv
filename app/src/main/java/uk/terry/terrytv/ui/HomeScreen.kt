@@ -88,9 +88,15 @@ fun HomeScreen(vm: AppViewModel) {
     val contVisible = showContinue && continueItems.isNotEmpty()
     // v0.5.3: hold OK on a Continue watching item to remove it, after a confirmation.
     var confirmRemove by remember { mutableStateOf<AppViewModel.ContinueItem?>(null) }
+    // v0.5.4: Back on Home asks before leaving TerryTV.
+    var confirmExit by remember { mutableStateOf(false) }
+    val activity = LocalContext.current as? android.app.Activity
 
     var focused by remember { mutableStateOf<Channel?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler {
+        if (moving != null) moving = null else confirmExit = true
+    }
     val targetFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val inFavourites = selected == CAT_FAVOURITES
@@ -198,6 +204,16 @@ fun HomeScreen(vm: AppViewModel) {
             "Menu" to "Guide",
             "0-9" to "Jump",
             *(if (inFavourites) arrayOf("Right" to "Move favourite") else emptyArray<Pair<String, String>>()),
+        )
+    }
+
+    if (confirmExit) {
+        ConfirmPanel(
+            title = "Leave TerryTV?",
+            detail = null,
+            confirmLabel = "Leave",
+            onConfirm = { confirmExit = false; activity?.finish() },
+            onCancel = { confirmExit = false },
         )
     }
 

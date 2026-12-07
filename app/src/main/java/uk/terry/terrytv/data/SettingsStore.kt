@@ -40,6 +40,7 @@ class SettingsStore(private val context: Context) {
         val vodTracks = stringPreferencesKey("vod_tracks")
         val vodSearches = stringPreferencesKey("vod_searches")
         val boostPrefs = stringPreferencesKey("boost_prefs")
+        val vodHistory = stringPreferencesKey("vod_history")
         val checkinDay = stringPreferencesKey("checkin_day")
     }
 
@@ -117,6 +118,23 @@ class SettingsStore(private val context: Context) {
             val others = split(p[Keys.smoothPrefs]).filter { !it.startsWith(key + SEP_FIELD) }
             val line = if (seconds > 0) key + SEP_FIELD + seconds else null
             p[Keys.smoothPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
+        }
+    }
+
+    /** Finished films and episodes, newest first (v0.5.4): key, finished at (epoch seconds), series id. */
+    val vodHistory: Flow<List<Triple<String, Long, Int?>>> = context.dataStore.data.map { p ->
+        split(p[Keys.vodHistory]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            val at = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+            Triple(parts[0], at, parts.getOrNull(2)?.toIntOrNull())
+        }
+    }
+
+    suspend fun addVodHistory(key: String, seriesId: Int?) {
+        context.dataStore.edit { p ->
+            val others = split(p[Keys.vodHistory]).filter { it.isNotEmpty() && !it.startsWith(key + SEP_FIELD) }
+            val line = listOf(key, (System.currentTimeMillis() / 1000).toString(), seriesId?.toString().orEmpty()).joinToString(SEP_FIELD)
+            p[Keys.vodHistory] = (listOf(line) + others).take(300).joinToString(SEP_LINE)
         }
     }
 

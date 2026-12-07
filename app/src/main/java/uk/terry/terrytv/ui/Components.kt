@@ -109,10 +109,11 @@ fun RefreshStatus(refreshing: Boolean, lastRefreshAt: Long?, error: String?) {
         refreshing -> "Updating…"
         error != null && lastRefreshAt != null -> "Offline - last updated ${fmt.format(Date(lastRefreshAt))}"
         error != null -> "Server unreachable"
+        lastRefreshAt != null -> "Updated ${fmt.format(Date(lastRefreshAt))}" // v0.5.4
         else -> null
     }
     if (text != null) {
-        Text(text, color = if (refreshing) TT.Accent else TT.Muted, fontSize = 14.sp)
+        Text(text, color = if (refreshing) TT.Accent else if (error == null) TT.Dim else TT.Muted, fontSize = if (refreshing || error != null) 14.sp else 12.sp)
     }
 }
 

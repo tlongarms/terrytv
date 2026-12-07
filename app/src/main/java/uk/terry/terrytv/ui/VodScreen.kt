@@ -43,6 +43,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -85,8 +88,9 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val queryMap by vm.vodQuery.collectAsState()
     val favs by vm.vodFavourites.collectAsState()
     val watchedSet by vm.vodWatched.collectAsState()
+    val history by vm.vodHistory.collectAsState()
 
-    val rail = remember(kind, data, resume, favs) { vm.vodRail(kind, data, resume) }
+    val rail = remember(kind, data, resume, favs, history) { vm.vodRail(kind, data, resume) }
     val selected = selectedMap[kind]?.takeIf { s -> rail.any { it.id == s } }
         ?: rail.firstOrNull { it.id == VOD_CONTINUE }?.id
         ?: VOD_NEW
@@ -96,11 +100,11 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val unwatchedMap by vm.unwatchedOnly.collectAsState()
     val sort = sortMap[kind] ?: AppViewModel.VodSort.Added
     val unwatchedOnly = unwatchedMap[kind] ?: false
-    val films = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet) {
+    val films = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet, history) {
         if (kind == VodKind.Films) vm.arrange(kind, selected, vm.filmsFor(selected, data, resume, query),
             { movieKey(it.id) }, { it.name }, { it.year }, { it.rating }, { it.added }) else emptyList()
     }
-    val shows = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet) {
+    val shows = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet, history) {
         if (kind == VodKind.Series) vm.arrange(kind, selected, vm.seriesFor(selected, data, resume, query),
             { "s:${it.id}" }, { it.name }, { it.year }, { it.rating }, { it.added }) else emptyList()
     }
@@ -122,6 +126,8 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     }
 
     var quick by remember { mutableStateOf<Poster?>(null) }
+    val posterRequesters = remember(kind) { mutableMapOf<Int, FocusRequester>() }
+    var jumpTo by remember { mutableStateOf<Int?>(null) }
     var focusBack by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
     val targetFocus = remember { FocusRequester() }
@@ -159,6 +165,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                     VOD_SEARCH -> "⌕ "
                                     VOD_CONTINUE -> "▶ "
                                     VOD_FAVS -> "★ "
+                                    VOD_HISTORY -> "⟲ "
                                     else -> ""
                                 }
                                 Text(
@@ -241,6 +248,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             itemsIndexed(posters, key = { _, p -> p.id }) { i, p ->
+                                val req = posterRequesters.getOrPut(p.id) { FocusRequester() }
                                 PosterTile(
                                     p = p,
                                     onClick = {
@@ -253,7 +261,22 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                     onLongClick = { vm.vodLastFocused[kind] = p.id; quick = p },
                                     modifier = Modifier
                                         .then(if (i == targetIndex) Modifier.focusRequester(targetFocus) else Modifier)
-                                        .onFocusChanged { if (it.isFocused) vm.vodLastFocused[kind] = p.id },
+                                        .focusRequester(req)
+                                        .onFocusChanged { if (it.isFocused) vm.vodLastFocused[kind] = p.id }
+                                        // v0.5.4: Rewind / Fast-forward jump to the previous / next letter.
+                                        .onPreviewKeyEvent { ev ->
+                                            val code = ev.nativeKeyEvent.keyCode
+                                            if (code != android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && code != android.view.KeyEvent.KEYCODE_MEDIA_REWIND) return@onPreviewKeyEvent false
+                                            if (ev.type == KeyEventType.KeyDown) {
+                                                if (sort != AppViewModel.VodSort.Name && selected !in listOf(VOD_SEARCH, VOD_CONTINUE, VOD_NEW, VOD_HISTORY)) {
+                                                    vm.cycleVodSortTo(kind, AppViewModel.VodSort.Name)
+                                                    vm.showToast("Sorted A to Z - press again to jump by letter")
+                                                } else {
+                                                    jumpTo = letterJump(posters, i, forward = code == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+                                                }
+                                            }
+                                            true
+                                        },
                                 )
                             }
                         }
@@ -303,6 +326,17 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
             delay(50)
             runCatching { qFocus.requestFocus() }
         }
+    }
+
+    LaunchedEffect(jumpTo) {
+        val idx = jumpTo ?: return@LaunchedEffect
+        posters.getOrNull(idx)?.let { p ->
+            runCatching { gridState.scrollToItem(idx) }
+            delay(60)
+            runCatching { posterRequesters[p.id]?.requestFocus() }
+            vm.showToast(firstLetter(p.name).toString())
+        }
+        jumpTo = null
     }
 
     // Back from the quick menu: focus returns to the poster.
@@ -708,3 +742,27 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
 /** Added (or, for series, updated) in the last 7 days: shows a NEW badge (v0.5.4). */
 private fun isRecent(addedEpochSeconds: Long): Boolean =
     addedEpochSeconds > 0 && System.currentTimeMillis() / 1000 - addedEpochSeconds < 7L * 24 * 60 * 60
+
+/** First letter for A to Z jumps; "The" is ignored and numbers group under #. */
+private fun firstLetter(name: String): Char {
+    val c = name.trim().removePrefix("The ").removePrefix("the ").firstOrNull()?.uppercaseChar() ?: '#'
+    return if (c in 'A'..'Z') c else '#'
+}
+
+/** Index of the first title of the next (or previous) letter from [from]. */
+private fun letterJump(posters: List<Poster>, from: Int, forward: Boolean): Int? {
+    if (posters.isEmpty()) return null
+    val here = firstLetter(posters[from].name)
+    return if (forward) {
+        (from + 1 until posters.size).firstOrNull { firstLetter(posters[it].name) != here }
+    } else {
+        // Start of this letter if not already there, else start of the previous letter.
+        val startOfThis = (from downTo 0).takeWhile { firstLetter(posters[it].name) == here }.lastOrNull() ?: from
+        if (startOfThis < from) startOfThis
+        else {
+            val prev = (from - 1 downTo 0).firstOrNull() ?: return null
+            val letter = firstLetter(posters[prev].name)
+            (prev downTo 0).takeWhile { firstLetter(posters[it].name) == letter }.lastOrNull()
+        }
+    }
+}

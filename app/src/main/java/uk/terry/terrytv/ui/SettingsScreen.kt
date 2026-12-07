@@ -167,6 +167,27 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
+            // v0.5.4: what every button does, in one place.
+            item { SectionTitle("Remote guide", "What each button on the Fire TV remote does in TerryTV.") }
+            item {
+                val rows = listOf(
+                    "Home screen" to "OK watch  ·  Hold OK favourite  ·  ☰ guide  ·  Back leave TerryTV",
+                    "Watching live TV" to "OK channel info (again for stream info)  ·  Up / Down channel list  ·  ☰ quality, smooth playback, volume boost, audio, subtitles  ·  Back last channel",
+                    "Guide" to "OK watch now or set a reminder  ·  Up from the top row: categories  ·  Back to Home",
+                    "Films and Series" to "OK open  ·  Hold OK more options  ·  ⏪ / ⏩ jump by letter  ·  Left categories",
+                    "Watching a film or episode" to "OK pause / play  ·  Left / Right back 10 s / forward 30 s  ·  ⏪ back 10 s with subtitles  ·  ☰ audio and subtitles  ·  Back stop",
+                    "Anywhere" to "Hold Back to go straight Home",
+                )
+                Column(Modifier.widthIn(max = 760.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { (where, what) ->
+                        Row {
+                            Text(where, color = TT.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(170.dp))
+                            Text(what, color = TT.Soft, fontSize = 12.sp, lineHeight = 17.sp)
+                        }
+                    }
+                }
+            }
+
             item { SectionTitle("Updates", "TerryTV checks for a new version once in a while and offers it on the Home screen. The first time, Fire TV asks to allow TerryTV to install apps.") }
             item {
                 val updateStatus by vm.updateStatus.collectAsState()

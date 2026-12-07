@@ -4,6 +4,7 @@ import android.app.Application
 import uk.terry.terrytv.BuildConfig
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +58,7 @@ const val VOD_SEARCH = "__search"
 const val VOD_CONTINUE = "__continue"
 const val VOD_NEW = "__new"
 const val VOD_FAVS = "__favs"
+const val VOD_HISTORY = "__history"
 
 /** The film or series open on the details screen. */
 sealed interface VodTarget {
@@ -257,9 +259,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { vodRepo.loadCache() }
+        // v0.5.4: the guide's saved copy loads alongside, so Home shows as soon as the channel list is read.
+        val guideLoaded = viewModelScope.async { guideRepo.loadCache() }
         viewModelScope.launch {
             repo.loadCache()
-            guideRepo.loadCache()
             _selectedCategory.value = settings.lastCategory.first()
             val lastId = settings.lastChannel.first()
             lastFocusedId = lastId
@@ -292,6 +295,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // Open from the cache now; refresh quietly behind it (spec A1).
                 val oldCache = repo.data.value?.channels?.let { list -> list.isNotEmpty() && list.none { it.quality != null } } == true
+                guideLoaded.await() // so the guide refresh sees the saved copy and only refreshes when stale
                 refreshInBackground(cfg, force = oldCache)
             }
         }
@@ -640,6 +644,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val favPrefix = if (kind == VodKind.Films) "m:" else "s:"
             val favCount = vodFavourites.value.keys.count { it.startsWith(favPrefix) }
             add(CategoryRow(VOD_FAVS, "Favourites", favCount)) // FB5: always there, so people know it exists
+            val histCount = if (kind == VodKind.Films) historyFilms(data).size else historySeries(data).size
+            if (histCount > 0) add(CategoryRow(VOD_HISTORY, "History", histCount))
             if (cont > 0) add(CategoryRow(VOD_CONTINUE, "Continue watching", cont))
             add(CategoryRow(VOD_NEW, "Recently added", minOf(NEW_COUNT, counts.values.sum())))
             cats.forEach { c -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
@@ -665,6 +671,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             VOD_SEARCH -> searchIn(data.movies, query) { it.name }
             VOD_CONTINUE -> continueFilms(data, resume)
             VOD_FAVS -> data.movies.filter { "m:${it.id}" in vodFavourites.value }.sortedBy { it.name.lowercase() }
+            VOD_HISTORY -> historyFilms(data)
             VOD_NEW, null -> data.movies.sortedByDescending { it.added }.take(NEW_COUNT)
             else -> data.movies.filter { it.categoryId == cat }
         }
@@ -676,6 +683,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             VOD_SEARCH -> searchIn(data.series, query) { it.name }
             VOD_CONTINUE -> continueSeries(data, resume)
             // Favourite series with new episodes first, then by name.
+            VOD_HISTORY -> historySeries(data)
             VOD_FAVS -> data.series.filter { "s:${it.id}" in vodFavourites.value }
                 .sortedWith(compareByDescending<SeriesItem> { isNewForFavourite(it) }.thenBy { it.name.lowercase() })
             VOD_NEW, null -> data.series.sortedByDescending { it.added }.take(NEW_COUNT)
@@ -793,7 +801,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val finished = durationMs > 0 && (durationMs - positionMs < 120_000 || positionMs > durationMs * 0.95)
         viewModelScope.launch {
             settings.setResume(play.key, if (finished) null else positionMs, durationMs, play.seriesId)
-            if (finished) settings.setVodWatched(listOf(play.key), true)
+            if (finished) {
+                settings.setVodWatched(listOf(play.key), true)
+                settings.addVodHistory(play.key, play.seriesId)
+            }
         }
     }
 
@@ -803,6 +814,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             settings.setResume(play.key, null, 0, play.seriesId)
             settings.setVodWatched(listOf(play.key), true)
+            settings.addVodHistory(play.key, play.seriesId)
         }
         val ep = play.episode
         val show = (_vodTarget.value as? VodTarget.Show)?.item
@@ -1034,6 +1046,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _vodSort.value = _vodSort.value + (kind to VodSort.entries[(cur.ordinal + 1) % VodSort.entries.size])
     }
 
+    fun cycleVodSortTo(kind: VodKind, sort: VodSort) {
+        _vodSort.value = _vodSort.value + (kind to sort)
+    }
+
     fun toggleUnwatchedOnly(kind: VodKind) {
         _unwatchedOnly.value = _unwatchedOnly.value + (kind to !(_unwatchedOnly.value[kind] ?: false))
     }
@@ -1042,7 +1058,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun <T> arrange(kind: VodKind, cat: String?, list: List<T>, key: (T) -> String, name: (T) -> String, year: (T) -> String?, rating: (T) -> String?, added: (T) -> Long): List<T> {
         val watched = vodWatched.value
         val filtered = if (_unwatchedOnly.value[kind] == true) list.filter { key(it) !in watched } else list
-        if (cat == VOD_CONTINUE || cat == VOD_NEW || cat == VOD_SEARCH || cat == null) return filtered
+        if (cat == VOD_CONTINUE || cat == VOD_NEW || cat == VOD_SEARCH || cat == VOD_HISTORY || cat == null) return filtered
         return when (_vodSort.value[kind] ?: VodSort.Added) {
             VodSort.Added -> filtered.sortedByDescending(added)
             VodSort.Name -> filtered.sortedBy { name(it).lowercase().removePrefix("the ") }
@@ -1057,5 +1073,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val nowWatched = (vodWatched.value + if (watched) changed else emptyList()) - (if (watched) emptySet() else changed.toSet())
         val done = all.isNotEmpty() && all.all { it in nowWatched }
         viewModelScope.launch { settings.setVodWatched(listOf("s:${show.id}"), done) }
+    }
+
+    // ---- Watch history (v0.5.4) ----------------------------------------------------------------------
+
+    val vodHistory: StateFlow<List<Triple<String, Long, Int?>>> = settings.vodHistory
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Films finished, newest first. */
+    fun historyFilms(data: VodCache): List<VodItem> {
+        val byId = data.movies.associateBy { it.id }
+        return vodHistory.value.filter { it.first.startsWith("m:") }
+            .mapNotNull { h -> h.first.removePrefix("m:").toIntOrNull()?.let { byId[it] } }
+    }
+
+    /** Series with a finished episode, most recent first, once each. */
+    fun historySeries(data: VodCache): List<SeriesItem> {
+        val byId = data.series.associateBy { it.id }
+        return vodHistory.value.mapNotNull { it.third }.distinct().mapNotNull { byId[it] }
     }
 }

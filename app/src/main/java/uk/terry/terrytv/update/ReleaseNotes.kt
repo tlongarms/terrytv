@@ -10,6 +10,9 @@ object ReleaseNotes {
             "The channel banner shows the episode and a short description of what's on",
             "Hold OK on a film or series poster for Details, Play, Favourite and Mark as watched",
             "Films and series added in the last week get a NEW badge",
+            "History in Films and Series, and ⏪ / ⏩ jump through long lists by letter",
+            "Settings has a Remote guide; Home shows when the channel list was last updated",
+            "TerryTV opens faster, and Back on Home asks before leaving",
         )),
         11 to ("0.5.3" to listOf(
             "Continue watching on Home, next episode countdown, and Resume or Start over when you go back to an episode",
