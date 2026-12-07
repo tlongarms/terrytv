@@ -178,6 +178,24 @@ fun SettingsScreen(vm: AppViewModel) {
                     updateStatus?.let { Text(it, fontSize = 12.sp, color = TT.Soft) }
                 }
             }
+            // FB7: the name this TV uses in check-ins to Terry's sheet.
+            item {
+                val savedName by vm.deviceName.collectAsState()
+                var name by remember(savedName) { mutableStateOf(savedName) }
+                Row(Modifier.widthIn(max = 640.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { M3Text("Name of this TV (for Terry's update list)") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TvTile(onClick = { vm.setDeviceName(name) }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
+                        Text("Save", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
+                }
+            }
 
             item {
                 SectionTitle(

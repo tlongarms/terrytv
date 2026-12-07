@@ -1,6 +1,7 @@
 package uk.terry.terrytv.ui
 
 import android.app.Application
+import uk.terry.terrytv.BuildConfig
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
@@ -43,6 +44,7 @@ import uk.terry.terrytv.data.VodRepository
 import uk.terry.terrytv.update.UpdateInfo
 import uk.terry.terrytv.update.Updater
 import uk.terry.terrytv.update.ReleaseNotes
+import uk.terry.terrytv.update.CheckIn
 import uk.terry.terrytv.data.episodeKey
 import uk.terry.terrytv.data.movieKey
 
@@ -83,6 +85,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val guideRepo = GuideRepository(app, api)
     private val vodRepo = VodRepository(app, api)
     private val updater = Updater(app)
+    private val checkIn = CheckIn(app)
+    private var lastUpdateCheck = 0L
 
     private val _screen = MutableStateFlow(Screen.Loading)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -249,6 +253,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _config.value = cfg
             // A family copy's built-in login is saved on first start, so later updates (which carry no login) keep it.
             if (cfg != null && cfg.isComplete) settings.saveConfig(cfg)
+            // A name for check-ins from a family build's preset (device=...), kept like the login.
+            if (BuildConfig.PRESET_DEVICE.isNotBlank() && settings.deviceName.first().isBlank()) settings.setDeviceName(BuildConfig.PRESET_DEVICE)
             // What's new after an update (v0.5.1); a brand new install has nothing to compare, so stays quiet.
             val current = runCatching { updater.installedVersionCode() }.getOrDefault(0)
             val seen = settings.seenVersion.first()
@@ -256,6 +262,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (cfg != null) {
                     val notes = ReleaseNotes.since(seen, current)
                     if (notes.isNotEmpty()) _whatsNew.value = notes
+                    val from = ReleaseNotes.byVersion[seen]?.first ?: if (seen == 0) "an earlier version" else "version code $seen"
+                    report("Updated from $from")
                 }
                 settings.setSeenVersion(current)
             }
@@ -277,7 +285,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             delay(20_000)
             while (true) {
-                checkForUpdates(manual = false)
+                if (System.currentTimeMillis() - lastUpdateCheck > 60L * 60 * 1000) checkForUpdates(manual = false)
                 delay(12L * 60 * 60 * 1000)
             }
         }
@@ -596,7 +604,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             add(CategoryRow(VOD_SEARCH, "Search", 0))
             val favPrefix = if (kind == VodKind.Films) "m:" else "s:"
             val favCount = vodFavourites.value.keys.count { it.startsWith(favPrefix) }
-            if (favCount > 0) add(CategoryRow(VOD_FAVS, "Favourites", favCount))
+            add(CategoryRow(VOD_FAVS, "Favourites", favCount)) // FB5: always there, so people know it exists
             if (cont > 0) add(CategoryRow(VOD_CONTINUE, "Continue watching", cont))
             add(CategoryRow(VOD_NEW, "Recently added", minOf(NEW_COUNT, counts.values.sum())))
             cats.forEach { c -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
@@ -791,6 +799,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * copies follows the provider's address if it changed. Returns true if the server was switched.
      */
     suspend fun checkForUpdates(manual: Boolean): Boolean {
+        lastUpdateCheck = System.currentTimeMillis()
         if (manual) _updateStatus.value = "Checking for updates…"
         val info = try {
             updater.fetch()
@@ -848,8 +857,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _updateStatus.value = e.message ?: "Update failed"
                 showToast(e.message ?: "Update failed")
+                report("Update to ${info.versionName} failed: ${e.message ?: "unknown"}")
             } finally {
                 installing = false
+            }
+        }
+    }
+
+    // ---- Check-ins and coming back to the screen (FB6, FB7, v0.5.2) ------------------------------
+
+    val deviceName: StateFlow<String> = settings.deviceName
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    fun setDeviceName(name: String) {
+        viewModelScope.launch { settings.setDeviceName(name) }
+        showToast("Saved")
+    }
+
+    /** Sends one check-in to the private form. Fire and forget. */
+    fun report(event: String) {
+        viewModelScope.launch {
+            val name = settings.deviceName.first().ifBlank { checkIn.defaultName() }
+            checkIn.send(name, "${getApplication<Application>().packageName.substringAfterLast('.')} $versionName", event)
+        }
+    }
+
+    /** TerryTV came back to the screen: check for updates (at most hourly) and a daily "started" check-in. */
+    fun onAppResumed() {
+        viewModelScope.launch {
+            if (System.currentTimeMillis() - lastUpdateCheck > 60L * 60 * 1000) checkForUpdates(manual = false)
+            val today = java.time.LocalDate.now().toString()
+            if (settings.checkinDay.first() != today) {
+                settings.setCheckinDay(today)
+                report("Started")
             }
         }
     }

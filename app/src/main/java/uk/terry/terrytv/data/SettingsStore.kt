@@ -35,6 +35,8 @@ class SettingsStore(private val context: Context) {
         val smoothPrefs = stringPreferencesKey("smooth_prefs")
         val vodFavourites = stringPreferencesKey("vod_favourites")
         val seenVersion = intPreferencesKey("seen_version")
+        val deviceName = stringPreferencesKey("device_name")
+        val checkinDay = stringPreferencesKey("checkin_day")
     }
 
     /** Per channel key: the quality the user picked, for example "SD" (v0.3 merged duplicates). */
@@ -126,6 +128,20 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { p ->
             p[Keys.vodFavourites] = map.entries.joinToString(SEP_LINE) { it.key + SEP_FIELD + it.value }
         }
+    }
+
+    /** Name of this TV in check-ins (FB7); empty means a default from the model. */
+    val deviceName: Flow<String> = context.dataStore.data.map { it[Keys.deviceName].orEmpty() }
+
+    suspend fun setDeviceName(name: String) {
+        context.dataStore.edit { it[Keys.deviceName] = name.trim() }
+    }
+
+    /** Day of the last "started" check-in, so it is sent at most once a day. */
+    val checkinDay: Flow<String> = context.dataStore.data.map { it[Keys.checkinDay].orEmpty() }
+
+    suspend fun setCheckinDay(day: String) {
+        context.dataStore.edit { it[Keys.checkinDay] = day }
     }
 
     /** Last version whose "What's new" was shown (v0.5.1). */

@@ -6,6 +6,11 @@ package uk.terry.terrytv.update
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        10 to ("0.5.2" to listOf(
+            "★ Favourites is always in the Films and Series lists, ready for your first one",
+            "Updates are noticed sooner, whenever you come back to TerryTV",
+            "Settings has a place to name this TV",
+        )),
         9 to ("0.5.1" to listOf(
             "Favourite series and films: hold OK on a poster, or use ★ Favourite on its page",
             "★ Favourites now sits at the top of Films and Series",

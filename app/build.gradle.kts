@@ -27,12 +27,13 @@ android {
         applicationId = "uk.terry.terrytv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.5.1"
+        versionCode = 10
+        versionName = "0.5.2"
         manifestPlaceholders["appLabel"] = "TerryTV"
         buildConfigField("String", "PRESET_SERVER", "\"\"")
         buildConfigField("String", "PRESET_USER", "\"\"")
         buildConfigField("String", "PRESET_PASS", "\"\"")
+        buildConfigField("String", "PRESET_DEVICE", "\"\"")
     }
 
     // One fixed TerryTV key for every build, so updates install over the top and keep settings (spec R8).
@@ -64,6 +65,7 @@ android {
             buildConfigField("String", "PRESET_SERVER", javaString(presetProps.getProperty("server")))
             buildConfigField("String", "PRESET_USER", javaString(presetProps.getProperty("user")))
             buildConfigField("String", "PRESET_PASS", javaString(presetProps.getProperty("pass")))
+            buildConfigField("String", "PRESET_DEVICE", javaString(presetProps.getProperty("device")))
         }
         // "familyPublish": the family app with no login inside, for the Drive update folder (v0.5).
         // Installs over a family copy and keeps the login already saved on that TV.

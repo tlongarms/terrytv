@@ -71,6 +71,16 @@ fun TerryTvApp(vm: AppViewModel) {
     val whatsNew by vm.whatsNew.collectAsState()
     val showWhatsNew = whatsNew != null && screen == Screen.Home && !showUpdate
 
+    // FB6: each time TerryTV comes back to the screen, check for updates (at most hourly) and check in.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) vm.onAppResumed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
     var digits by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }

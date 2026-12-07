@@ -192,6 +192,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                     if (posters.isEmpty()) {
                         val msg = when (selected) {
                             VOD_SEARCH -> if (query.trim().length < 2) "Type at least two letters" else "Nothing found for \"$query\""
+                            VOD_FAVS -> "No favourites yet. Hold OK on a poster to add it here."
                             else -> "Nothing here yet"
                         }
                         CenterMessage(msg, Modifier.fillMaxSize())
