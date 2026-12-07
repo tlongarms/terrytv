@@ -1,6 +1,8 @@
 package uk.terry.terrytv.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -28,7 +30,19 @@ object TT {
     val Line = Color(0xFF1C2840)
     val Track = Color(0xFF24324D)
     val Preview = Color(0xFF131D33)
-    val Accent = Color(0xFF1E9BFF)
+    /** Highlight colour; changeable in Settings (v0.5.4). Reading it in a composable follows changes. */
+    var Accent by androidx.compose.runtime.mutableStateOf(Color(0xFF1E9BFF))
+
+    /** 24-hour times (true) or 12-hour (false), from Settings (v0.5.4). */
+    var Clock24 by androidx.compose.runtime.mutableStateOf(true)
+
+    /** Accent choices offered in Settings. */
+    val AccentChoices = listOf(
+        "Blue" to Color(0xFF1E9BFF),
+        "Green" to Color(0xFF2EC27E),
+        "Orange" to Color(0xFFFF8A3D),
+        "Purple" to Color(0xFFA67CFF),
+    )
     val Star = Color(0xFFF5C451)
     val Text = Color(0xFFE6E6E9)
     val Soft = Color(0xFFB3BCCF)

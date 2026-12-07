@@ -113,6 +113,7 @@ fun TerryTvApp(vm: AppViewModel) {
             .fillMaxSize()
             .background(TT.Bg)
             .onPreviewKeyEvent { ev ->
+                vm.touch() // v0.5.4: for "Are you still watching?"
                 if (ev.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) {
                     if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount > 0) {
                         if (!backHeld && screen != Screen.Home) {

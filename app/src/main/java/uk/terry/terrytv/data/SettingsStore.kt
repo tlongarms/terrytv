@@ -41,6 +41,11 @@ class SettingsStore(private val context: Context) {
         val vodSearches = stringPreferencesKey("vod_searches")
         val boostPrefs = stringPreferencesKey("boost_prefs")
         val vodHistory = stringPreferencesKey("vod_history")
+        val clock24 = booleanPreferencesKey("clock24")
+        val accent = stringPreferencesKey("accent")
+        val posterCols = intPreferencesKey("poster_cols")
+        val vodHidden = stringPreferencesKey("vod_hidden")
+        val vodOrder = stringPreferencesKey("vod_order")
         val checkinDay = stringPreferencesKey("checkin_day")
     }
 
@@ -120,6 +125,36 @@ class SettingsStore(private val context: Context) {
             p[Keys.smoothPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
         }
     }
+
+    // ---- Display and Films/Series categories (v0.5.4) ----
+
+    val clock24: Flow<Boolean> = context.dataStore.data.map { it[Keys.clock24] ?: true }
+    suspend fun setClock24(on: Boolean) { context.dataStore.edit { it[Keys.clock24] = on } }
+
+    val accent: Flow<String> = context.dataStore.data.map { it[Keys.accent] ?: "Blue" }
+    suspend fun setAccent(name: String) { context.dataStore.edit { it[Keys.accent] = name } }
+
+    val posterCols: Flow<Int> = context.dataStore.data.map { it[Keys.posterCols] ?: 6 }
+    suspend fun setPosterCols(n: Int) { context.dataStore.edit { it[Keys.posterCols] = n } }
+
+    /** Hidden Films/Series categories as "Films:<id>" or "Series:<id>". */
+    val vodHidden: Flow<Set<String>> = context.dataStore.data.map { split(it[Keys.vodHidden]).filter { s -> s.isNotEmpty() }.toSet() }
+    suspend fun toggleVodHidden(key: String) {
+        context.dataStore.edit { p ->
+            val now = split(p[Keys.vodHidden]).filter { it.isNotEmpty() }.toMutableSet()
+            if (!now.add(key)) now.remove(key)
+            p[Keys.vodHidden] = now.joinToString(SEP_LINE)
+        }
+    }
+
+    /** Films/Series category order, same keys. */
+    val vodOrder: Flow<List<String>> = context.dataStore.data.map { split(it[Keys.vodOrder]).filter { s -> s.isNotEmpty() } }
+    suspend fun setVodOrder(keys: List<String>) { context.dataStore.edit { it[Keys.vodOrder] = keys.joinToString(SEP_LINE) } }
+
+    /** Clear buttons in Settings (v0.5.4). */
+    suspend fun clearVodHistory() { context.dataStore.edit { it.remove(Keys.vodHistory) } }
+    suspend fun clearResumePoints() { context.dataStore.edit { it.remove(Keys.vodResume) } }
+    suspend fun clearVodWatched() { context.dataStore.edit { it.remove(Keys.vodWatched) } }
 
     /** Finished films and episodes, newest first (v0.5.4): key, finished at (epoch seconds), series id. */
     val vodHistory: Flow<List<Triple<String, Long, Int?>>> = context.dataStore.data.map { p ->

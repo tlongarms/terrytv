@@ -97,14 +97,14 @@ fun Clock() {
             delay(20_000)
         }
     }
-    val fmt = remember { SimpleDateFormat("EEE d MMM  HH:mm", Locale.UK) }
+    val fmt = remember(TT.Clock24) { SimpleDateFormat(if (TT.Clock24) "EEE d MMM  HH:mm" else "EEE d MMM  h:mm a", Locale.UK) }
     Text(fmt.format(now), color = TT.Soft, fontFamily = Mono, fontSize = 15.sp)
 }
 
 /** Header refresh state: never blocks input (spec A1). */
 @Composable
 fun RefreshStatus(refreshing: Boolean, lastRefreshAt: Long?, error: String?) {
-    val fmt = remember { SimpleDateFormat("HH:mm", Locale.UK) }
+    val fmt = remember(TT.Clock24) { SimpleDateFormat(if (TT.Clock24) "HH:mm" else "h:mm a", Locale.UK) }
     val text = when {
         refreshing -> "Updating…"
         error != null && lastRefreshAt != null -> "Offline - last updated ${fmt.format(Date(lastRefreshAt))}"
@@ -228,7 +228,7 @@ fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modif
 }
 
 /** Formats a time as HH:mm in UK style. */
-fun hhmm(ms: Long): String = SimpleDateFormat("HH:mm", Locale.UK).format(Date(ms))
+fun hhmm(ms: Long): String = SimpleDateFormat(if (TT.Clock24) "HH:mm" else "h:mma", Locale.UK).format(Date(ms)).lowercase()
 
 /** Fraction of a programme that has elapsed. */
 fun progressOf(start: Long, stop: Long, now: Long): Float =
@@ -374,5 +374,50 @@ fun ConfirmPanel(title: String, detail: String?, confirmLabel: String, onConfirm
     androidx.compose.runtime.LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(50)
         runCatching { cancelFocus.requestFocus() }
+    }
+}
+
+/**
+ * "Are you still watching?" (v0.5.4). After [idleMs] with no button pressed, [onPause] runs and a
+ * question shows; OK carries on ([onResume]), Back goes Home. Saves data and frees the connection.
+ */
+@Composable
+fun StillWatching(vm: AppViewModel, onPause: () -> Unit, onResume: () -> Unit, idleMs: Long = 4L * 60 * 60 * 1000) {
+    var asking by remember { mutableStateOf(false) }
+    LaunchedEffect(asking) { vm.stillAsking.value = asking }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stillAsking.value = false } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            if (!asking && System.currentTimeMillis() - vm.lastInputAt > idleMs) {
+                asking = true
+                onPause()
+            }
+        }
+    }
+    if (asking) {
+        val okFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.activity.compose.BackHandler { asking = false; vm.goHome() }
+        Box(Modifier.fillMaxSize().background(Color(0xE6070B16)), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.widthIn(max = 560.dp).background(TT.Card, RoundedCornerShape(14.dp)).padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Are you still watching?", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Paused after 4 hours without a button press, to save data.", color = TT.Soft, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvTile(onClick = { asking = false; vm.touch(); onResume() }, radius = 8.dp, selected = true, selectedColor = Color.White, modifier = Modifier.focusRequester(okFocus)) {
+                        Text("Keep watching", color = TT.Bg, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
+                    TvTile(onClick = { asking = false; vm.goHome() }, radius = 8.dp, restColor = TT.Raised) {
+                        Text("Go to Home", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) {
+            delay(50)
+            runCatching { okFocus.requestFocus() }
+        }
     }
 }

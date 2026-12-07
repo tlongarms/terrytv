@@ -299,6 +299,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshInBackground(cfg, force = oldCache)
             }
         }
+        // v0.5.4: quiet full refresh at 5am each day, so lists are fresh when someone sits down.
+        viewModelScope.launch {
+            while (true) {
+                val zone = java.time.ZoneId.systemDefault()
+                val nowZ = java.time.ZonedDateTime.now(zone)
+                var next = nowZ.toLocalDate().atTime(5, 0).atZone(zone)
+                if (!next.isAfter(nowZ)) next = next.plusDays(1)
+                delay(java.time.Duration.between(nowZ, next).toMillis())
+                _config.value?.let { refreshInBackground(it, force = true) }
+            }
+        }
+        // v0.5.4: display choices from Settings.
+        viewModelScope.launch { settings.clock24.collect { TT.Clock24 = it } }
+        viewModelScope.launch {
+            settings.accent.collect { name -> TT.AccentChoices.firstOrNull { it.first == name }?.let { TT.Accent = it.second } }
+        }
         // Update check shortly after start, then twice a day while running (v0.5).
         viewModelScope.launch {
             delay(20_000)
@@ -648,7 +664,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (histCount > 0) add(CategoryRow(VOD_HISTORY, "History", histCount))
             if (cont > 0) add(CategoryRow(VOD_CONTINUE, "Continue watching", cont))
             add(CategoryRow(VOD_NEW, "Recently added", minOf(NEW_COUNT, counts.values.sum())))
-            cats.forEach { c -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
+            // v0.5.4: hidden Films/Series categories stay out; the rest follow the order set in Settings.
+            val hidden = vodHidden.value
+            val pos = vodOrder.value.withIndex().associate { it.value to it.index }
+            cats.withIndex()
+                .filter { (_, c) -> "${kind.name}:${c.id}" !in hidden }
+                .sortedBy { (i, c) -> pos["${kind.name}:${c.id}"] ?: (10_000 + i) }
+                .forEach { (_, c) -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
         }
     }
 
@@ -1092,4 +1114,75 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val byId = data.series.associateBy { it.id }
         return vodHistory.value.mapNotNull { it.third }.distinct().mapNotNull { byId[it] }
     }
+
+    // ---- Final round (v0.5.4) ---------------------------------------------------------------------
+
+    val vodHidden: StateFlow<Set<String>> = settings.vodHidden.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val vodOrder: StateFlow<List<String>> = settings.vodOrder.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val posterCols: StateFlow<Int> = settings.posterCols.stateIn(viewModelScope, SharingStarted.Eagerly, 6)
+    val clock24: StateFlow<Boolean> = settings.clock24.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val accentName: StateFlow<String> = settings.accent.stateIn(viewModelScope, SharingStarted.Eagerly, "Blue")
+
+    fun setClock24(on: Boolean) { viewModelScope.launch { settings.setClock24(on) } }
+    fun cycleAccent() {
+        val names = TT.AccentChoices.map { it.first }
+        val next = names[(names.indexOf(accentName.value) + 1).mod(names.size)]
+        viewModelScope.launch { settings.setAccent(next) }
+    }
+    fun cyclePosterCols() {
+        val next = when (posterCols.value) { 5 -> 6; 6 -> 7; else -> 5 }
+        viewModelScope.launch { settings.setPosterCols(next) }
+    }
+
+    /** All Films or Series categories for Settings, in the chosen order, hidden ones included. */
+    fun vodCategoriesForSettings(kind: VodKind): List<CategoryRow> {
+        val data = vodData.value ?: return emptyList()
+        val (cats, counts) = if (kind == VodKind.Films) data.movieCategories to data.movies.groupingBy { it.categoryId }.eachCount()
+        else data.seriesCategories to data.series.groupingBy { it.categoryId }.eachCount()
+        val pos = vodOrder.value.withIndex().associate { it.value to it.index }
+        return cats.withIndex().sortedBy { (i, c) -> pos["${kind.name}:${c.id}"] ?: (10_000 + i) }
+            .mapNotNull { (_, c) -> counts[c.id]?.let { CategoryRow(c.id, prettyCategory(c.name), it) } }
+    }
+
+    fun toggleVodHidden(kind: VodKind, catId: String) {
+        viewModelScope.launch { settings.toggleVodHidden("${kind.name}:$catId") }
+    }
+
+    fun moveVodCategory(kind: VodKind, catId: String, delta: Int) {
+        val keys = vodCategoriesForSettings(kind).map { "${kind.name}:${it.id}" }.toMutableList()
+        val i = keys.indexOf("${kind.name}:$catId")
+        val j = i + delta
+        if (i < 0 || j !in keys.indices) return
+        keys.add(j, keys.removeAt(i))
+        val otherKind = vodOrder.value.filter { !it.startsWith("${kind.name}:") }
+        viewModelScope.launch { settings.setVodOrder(otherKind + keys) }
+    }
+
+    fun clearVod(what: String) {
+        viewModelScope.launch {
+            when (what) {
+                "history" -> settings.clearVodHistory()
+                "continue" -> settings.clearResumePoints()
+                "watched" -> settings.clearVodWatched()
+            }
+        }
+        showToast("Cleared")
+    }
+
+    /** Surprise me: a random unwatched title from what the grid shows. */
+    fun surpriseFilm(list: List<VodItem>) {
+        val pick = list.filter { movieKey(it.id) !in vodWatched.value }.ifEmpty { list }.randomOrNull() ?: return
+        openFilm(pick)
+    }
+
+    fun surpriseSeries(list: List<SeriesItem>) {
+        val pick = list.filter { "s:${it.id}" !in vodWatched.value }.ifEmpty { list }.randomOrNull() ?: return
+        openSeries(pick)
+    }
+
+    /** Last button press anywhere, for "Are you still watching?" (v0.5.4). */
+    @Volatile var lastInputAt: Long = System.currentTimeMillis()
+    /** True while "Are you still watching?" is on screen; the players leave the remote to it. */
+    val stillAsking = MutableStateFlow(false)
+    fun touch() { lastInputAt = System.currentTimeMillis() }
 }

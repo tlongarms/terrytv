@@ -13,6 +13,9 @@ object ReleaseNotes {
             "History in Films and Series, and ⏪ / ⏩ jump through long lists by letter",
             "Settings has a Remote guide; Home shows when the channel list was last updated",
             "TerryTV opens faster, and Back on Home asks before leaving",
+            "Surprise me in Films and Series, plus hide and reorder their categories in Settings",
+            "Settings: 12 or 24 hour clock, highlight colour, poster size and Clear buttons",
+            "\"Are you still watching?\" after 4 hours without a button press, and a fresh list every morning",
         )),
         11 to ("0.5.3" to listOf(
             "Continue watching on Home, next episode countdown, and Resume or Start over when you go back to an episode",

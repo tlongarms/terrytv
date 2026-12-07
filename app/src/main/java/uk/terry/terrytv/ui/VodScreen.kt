@@ -89,8 +89,11 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val favs by vm.vodFavourites.collectAsState()
     val watchedSet by vm.vodWatched.collectAsState()
     val history by vm.vodHistory.collectAsState()
+    val vodHidden by vm.vodHidden.collectAsState()
+    val vodOrder by vm.vodOrder.collectAsState()
+    val cols by vm.posterCols.collectAsState()
 
-    val rail = remember(kind, data, resume, favs, history) { vm.vodRail(kind, data, resume) }
+    val rail = remember(kind, data, resume, favs, history, vodHidden, vodOrder) { vm.vodRail(kind, data, resume) }
     val selected = selectedMap[kind]?.takeIf { s -> rail.any { it.id == s } }
         ?: rail.firstOrNull { it.id == VOD_CONTINUE }?.id
         ?: VOD_NEW
@@ -227,6 +230,10 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                     Text("Sort: ${sort.label}", color = TT.Soft, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                                 }
                             }
+                            // v0.5.4: Surprise me - a random unwatched title from this list.
+                            TvTile(onClick = { if (kind == VodKind.Films) vm.surpriseFilm(films) else vm.surpriseSeries(shows) }, radius = 999.dp, restColor = TT.Raised, focusedColor = TT.CardFocus) {
+                                Text("🎲 Surprise me", color = TT.Soft, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                            }
                             TvTile(onClick = { vm.toggleUnwatchedOnly(kind) }, selected = unwatchedOnly, selectedColor = TT.Accent, radius = 999.dp, restColor = TT.Raised, focusedColor = TT.CardFocus) {
                                 Text(if (unwatchedOnly) "✓ Unwatched only" else "Unwatched only", color = if (unwatchedOnly) Color.White else TT.Soft, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                             }
@@ -241,7 +248,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                         CenterMessage(msg, Modifier.fillMaxSize())
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(6),
+                            columns = GridCells.Fixed(cols), // v0.5.4: 5, 6 or 7 per row from Settings
                             state = gridState,
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -300,6 +300,7 @@ fun PlayerScreen(vm: AppViewModel) {
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                if (vm.stillAsking.value) return@onPreviewKeyEvent false // v0.5.4: the question has the remote
                 if (listOpen || menuOpen) {
                     if (ev.type == KeyEventType.KeyDown) listToken++
                     return@onPreviewKeyEvent false
@@ -381,6 +382,9 @@ fun PlayerScreen(vm: AppViewModel) {
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+
+        // v0.5.4: pause after 4 hours with no button pressed.
+        StillWatching(vm, onPause = { player.stop() }, onResume = { player.prepare(); player.playWhenReady = true })
 
         if (listOpen && ch != null) {
             ZapList(vm, vm.playingCategoryId(), ch.id) { vm.play(it); listOpen = false }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,6 +78,8 @@ fun SettingsScreen(vm: AppViewModel) {
         focusedContainerColor = TT.CardFocus,
         unfocusedContainerColor = TT.Card,
     )
+
+    var confirmClear by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(TT.Bg)) {
         AppHeader(vm, Tab.Settings)
@@ -164,6 +167,18 @@ fun SettingsScreen(vm: AppViewModel) {
                         }
                         Toggle(startOnLast)
                     }
+                }
+            }
+
+            // v0.5.4: display choices.
+            item {
+                val c24 by vm.clock24.collectAsState()
+                val accentName by vm.accentName.collectAsState()
+                val cols by vm.posterCols.collectAsState()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingRow("Clock", if (c24) "24 hour (21:30)" else "12 hour (9:30pm)") { vm.setClock24(!c24) }
+                    SettingRow("Highlight colour", accentName, swatch = TT.Accent) { vm.cycleAccent() }
+                    SettingRow("Posters per row in Films and Series", "$cols") { vm.cyclePosterCols() }
                 }
             }
 
@@ -266,7 +281,93 @@ fun SettingsScreen(vm: AppViewModel) {
                     }
                 }
             }
+            // v0.5.4: Films and Series categories, hide and reorder like live TV.
+            listOf(VodKind.Films, VodKind.Series).forEach { kind ->
+                item {
+                    SectionTitle(
+                        "${kind.name} categories",
+                        "OK shows or hides a category in ${kind.name}. Right starts moving it, Up / Down places it, OK drops it.",
+                    )
+                }
+                item {
+                    val hiddenSet by vm.vodHidden.collectAsState()
+                    val order by vm.vodOrder.collectAsState()
+                    val vodData by vm.vodData.collectAsState()
+                    val list = remember(order, vodData) { vm.vodCategoriesForSettings(kind) }
+                    var movingVod by remember { mutableStateOf<String?>(null) }
+                    if (list.isEmpty()) Text("Nothing loaded yet", color = TT.Dim, fontSize = 12.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        list.forEach { cat ->
+                            val isHidden = "${kind.name}:${cat.id}" in hiddenSet
+                            val isMoving = movingVod == cat.id
+                            TvTile(
+                                onClick = { if (isMoving) movingVod = null else vm.toggleVodHidden(kind, cat.id) },
+                                selected = true,
+                                selectedColor = if (isMoving) TT.CardFocus else TT.Card,
+                                radius = 8.dp,
+                                modifier = Modifier
+                                    .widthIn(max = 640.dp)
+                                    .fillMaxWidth()
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (ev.nativeKeyEvent.keyCode) {
+                                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { movingVod = if (isMoving) null else cat.id; true }
+                                            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (isMoving) { vm.moveVodCategory(kind, cat.id, -1); true } else false
+                                            AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (isMoving) { vm.moveVodCategory(kind, cat.id, +1); true } else false
+                                            else -> false
+                                        }
+                                    },
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(cat.name, color = if (isHidden) TT.Dim else TT.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                    Text("${cat.count}", color = TT.Muted, fontSize = 11.sp)
+                                    Spacer(Modifier.width(14.dp))
+                                    if (isMoving) Text("MOVING", color = TT.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold) else Toggle(!isHidden)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // v0.5.4: clear buttons, each asks first.
+            item { SectionTitle("Clear", "Each asks before clearing. Films and series themselves are never removed.") }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf("history" to "Clear watch history", "continue" to "Clear Continue watching", "watched" to "Clear watched marks").forEach { (what, label) ->
+                        TvTile(onClick = { confirmClear = what }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
+                            Text(label, color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
+                        }
+                    }
+                }
+            }
+
             item { Spacer(Modifier.width(1.dp).padding(bottom = 24.dp)) }
+        }
+    }
+
+    confirmClear?.let { what ->
+        val (title, detail) = when (what) {
+            "history" -> "Clear watch history?" to "The History lists in Films and Series will be emptied."
+            "continue" -> "Clear Continue watching?" to "Your place in every part-watched film and episode will be forgotten."
+            else -> "Clear watched marks?" to "All films and episodes will show as not watched."
+        }
+        ConfirmPanel(title, detail, "Clear", onConfirm = { vm.clearVod(what); confirmClear = null }, onCancel = { confirmClear = null })
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, value: String, swatch: Color? = null, onClick: () -> Unit) {
+    TvTile(onClick = onClick, selected = true, selectedColor = TT.Card, radius = 8.dp, modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            if (swatch != null) {
+                androidx.compose.foundation.layout.Box(Modifier.width(14.dp).height(14.dp).background(swatch, androidx.compose.foundation.shape.RoundedCornerShape(4.dp)))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(value, color = TT.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(6.dp))
+            Text("OK to change", color = TT.Dim, fontSize = 11.sp)
         }
     }
 }

@@ -220,6 +220,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                if (vm.stillAsking.value) return@onPreviewKeyEvent false // v0.5.4: the question has the remote
                 if (menuOpen) return@onPreviewKeyEvent false
                 if (nextUp != null) {
                     val code = ev.nativeKeyEvent.keyCode
@@ -308,6 +309,9 @@ fun VodPlayerScreen(vm: AppViewModel) {
                 Text("OK  Pause / play     Left / Right  Back 10 s / forward 30 s     ⏪  Back 10 s with subtitles     Menu  Audio and subtitles     Back  Stop", color = TT.Muted, fontSize = 12.sp)
             }
         }
+
+        // v0.5.4: pause after 4 hours with no button pressed.
+        StillWatching(vm, onPause = { player.pause() }, onResume = { player.play() })
 
         nextUp?.let { n ->
             Column(
