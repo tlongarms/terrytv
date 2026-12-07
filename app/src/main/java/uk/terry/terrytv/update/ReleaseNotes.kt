@@ -7,13 +7,12 @@ package uk.terry.terrytv.update
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
         11 to ("0.5.3" to listOf(
-            "Continue watching on the Home screen, for films and series you're part-way through",
-            "Next episode counts down from 10 - OK plays it now, Back stops",
-            "Hold OK on an episode to play from the start or mark it (or the season) as watched",
-            "Your subtitle and audio choice carries on to the next film or episode",
+            "Continue watching on Home, next episode countdown, and Resume or Start over when you go back to an episode",
+            "Mark films, episodes and whole seasons as watched, plus Sort and Unwatched only in Films and Series",
+            "Your subtitle and audio choice carries on; in a film, ⏪ jumps back 10 s with subtitles for a moment",
+            "Live TV: ☰ volume boost for quiet channels, a Reconnected note, and Back shows which channel it goes to",
+            "The guide remembers where you were and shows progress on what's on now",
             "Clearer messages when something won't play, and hold Back to jump Home",
-            "In a film, ⏪ jumps back 10 s and shows subtitles for a moment",
-            "Recent searches in Films and Series, and hold OK to remove from Continue watching",
         )),
         10 to ("0.5.2" to listOf(
             "★ Favourites is always in the Films and Series lists, ready for your first one",

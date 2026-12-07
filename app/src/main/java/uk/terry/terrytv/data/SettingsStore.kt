@@ -39,6 +39,7 @@ class SettingsStore(private val context: Context) {
         val vodWatched = stringPreferencesKey("vod_watched")
         val vodTracks = stringPreferencesKey("vod_tracks")
         val vodSearches = stringPreferencesKey("vod_searches")
+        val boostPrefs = stringPreferencesKey("boost_prefs")
         val checkinDay = stringPreferencesKey("checkin_day")
     }
 
@@ -116,6 +117,23 @@ class SettingsStore(private val context: Context) {
             val others = split(p[Keys.smoothPrefs]).filter { !it.startsWith(key + SEP_FIELD) }
             val line = if (seconds > 0) key + SEP_FIELD + seconds else null
             p[Keys.smoothPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
+        }
+    }
+
+    /** Per channel key: volume boost in dB (v0.5.3). Missing means off. */
+    val boostPrefs: Flow<Map<String, Int>> = context.dataStore.data.map { p ->
+        split(p[Keys.boostPrefs]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            val db = parts.getOrNull(1)?.toIntOrNull()
+            if (parts.size == 2 && db != null) parts[0] to db else null
+        }.toMap()
+    }
+
+    suspend fun setBoostPref(key: String, db: Int) {
+        context.dataStore.edit { p ->
+            val others = split(p[Keys.boostPrefs]).filter { !it.startsWith(key + SEP_FIELD) }
+            val line = if (db > 0) key + SEP_FIELD + db else null
+            p[Keys.boostPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
         }
     }
 

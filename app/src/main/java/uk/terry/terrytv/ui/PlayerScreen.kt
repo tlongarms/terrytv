@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -75,6 +76,8 @@ internal data class TrackChoice(
     val variant: Channel? = null,
     /** Set for a smooth playback choice: cushion in seconds, 0 for off (v0.4.1). */
     val smooth: Int? = null,
+    /** Set for a volume boost choice in dB, 0 for off (v0.5.3). */
+    val boost: Int? = null,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -93,6 +96,12 @@ fun PlayerScreen(vm: AppViewModel) {
     DisposableEffect(player) { onDispose { player.release() } }
     StopWhenInBackground(player, live = true)
     var bufferingNow by remember { mutableStateOf(false) }
+    // v0.5.3: logo watermark after a channel change, "Reconnected" note, volume boost.
+    var watermark by remember { mutableStateOf(false) }
+    var reconnectedToken by remember { mutableIntStateOf(0) }
+    var showReconnected by remember { mutableStateOf(false) }
+    val boostMap by vm.boostPrefs.collectAsState()
+    val boostDb = remember(channel?.id, boostMap) { vm.boostFor(channel) }
 
     var error by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
@@ -129,6 +138,7 @@ fun PlayerScreen(vm: AppViewModel) {
             override fun onPlaybackStateChanged(state: Int) {
                 bufferingNow = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    if (retries > 0) reconnectedToken++
                     error = null
                     retries = 0
                 }
@@ -222,6 +232,46 @@ fun PlayerScreen(vm: AppViewModel) {
         }
     }
 
+    LaunchedEffect(channel?.id) {
+        if (channel == null) return@LaunchedEffect
+        watermark = true
+        delay(5_000)
+        watermark = false
+    }
+
+    LaunchedEffect(reconnectedToken) {
+        if (reconnectedToken == 0) return@LaunchedEffect
+        showReconnected = true
+        delay(4_000)
+        showReconnected = false
+    }
+
+    // Volume boost through Android's loudness enhancer on this player's audio session.
+    DisposableEffect(player, boostDb) {
+        var enhancer: android.media.audiofx.LoudnessEnhancer? = null
+        fun attach(sessionId: Int) {
+            runCatching { enhancer?.release() }
+            enhancer = null
+            if (boostDb > 0 && sessionId != C.AUDIO_SESSION_ID_UNSET) {
+                enhancer = runCatching {
+                    android.media.audiofx.LoudnessEnhancer(sessionId).apply {
+                        setTargetGain(boostDb * 100)
+                        setEnabled(true)
+                    }
+                }.getOrNull()
+            }
+        }
+        attach(player.audioSessionId)
+        val l = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = attach(audioSessionId)
+        }
+        player.addListener(l)
+        onDispose {
+            player.removeListener(l)
+            runCatching { enhancer?.release() }
+        }
+    }
+
     LaunchedEffect(backArmed) {
         if (backArmed) {
             delay(3_000)
@@ -297,14 +347,21 @@ fun PlayerScreen(vm: AppViewModel) {
         )
 
         val ch = channel
-        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0 || (smoothSecs > 0 && bufferingNow))) {
+        if (ch != null && watermark && !bannerVisible) {
+            Box(Modifier.align(Alignment.TopEnd).padding(28.dp).graphicsLayer { alpha = 0.55f }) {
+                ChannelLogo(vm.logoUrl(ch), ch.name, 44.dp)
+            }
+        }
+
+        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0 || showReconnected || (smoothSecs > 0 && bufferingNow))) {
             val (nowP, nextP) = remember(ch.id, now, guide) { vm.nowNextOf(ch, now) }
             val note = when {
                 error != null -> error!!
                 retries > 0 -> "Reconnecting… ($retries of $MAX_RETRIES)"
                 smoothSecs > 0 && bufferingNow -> "Smooth playback: building a $smoothSecs s cushion…"
                 backArmed -> "Press Back again for Home"
-                else -> null
+                showReconnected -> "Reconnected ✓"
+                else -> vm.previousChannelHint()?.takeIf { it.id != ch.id }?.let { "Back  ${it.num}  ${it.name}" }
             }
             InfoBanner(
                 vm = vm,
@@ -332,8 +389,14 @@ fun PlayerScreen(vm: AppViewModel) {
                 tracks = tracks,
                 qualities = vm.variantsOf(ch).let { list -> if (list.size > 1) list else emptyList() },
                 smoothSecs = smoothSecs,
+                boostDb = boostDb,
                 currentVariantId = variant?.id,
                 onPick = { choice ->
+                    if (choice.boost != null) {
+                        vm.setBoost(ch, choice.boost)
+                        menuOpen = false
+                        return@TrackMenu
+                    }
                     if (choice.smooth != null) {
                         vm.setSmooth(ch, choice.smooth)
                         menuOpen = false
@@ -482,9 +545,10 @@ internal fun TrackMenu(
     qualities: List<Channel>,
     currentVariantId: Int?,
     smoothSecs: Int? = null,
+    boostDb: Int? = null,
     onPick: (TrackChoice) -> Unit,
 ) {
-    val choices = remember(tracks, qualities, currentVariantId, smoothSecs) {
+    val choices = remember(tracks, qualities, currentVariantId, smoothSecs, boostDb) {
         val out = mutableListOf<TrackChoice>()
         qualities.forEachIndexed { i, v ->
             val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (v.source?.let { " - $it" } ?: "") + (if (i == 0) " (best)" else "")
@@ -495,6 +559,12 @@ internal fun TrackMenu(
             SmoothPlayback.CHOICES.forEach { secs ->
                 val label = if (secs == 0) "Smooth playback: off (normal)" else "Smooth playback: $secs s cushion"
                 out += TrackChoice(label, -2, null, 0, null, secs == smoothSecs, smooth = secs)
+            }
+        }
+        // Live TV only: louder for quiet channels, remembered per channel (v0.5.3).
+        if (boostDb != null) {
+            listOf(0, 3, 6, 9).forEach { db ->
+                out += TrackChoice(if (db == 0) "Volume boost: off" else "Volume boost: +$db dB", -3, null, 0, null, db == boostDb, boost = db)
             }
         }
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {

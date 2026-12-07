@@ -92,11 +92,17 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
         ?: VOD_NEW
     val query = queryMap[kind].orEmpty()
 
-    val films = remember(kind, data, resume, selected, query, favs) {
-        if (kind == VodKind.Films) vm.filmsFor(selected, data, resume, query) else emptyList()
+    val sortMap by vm.vodSort.collectAsState()
+    val unwatchedMap by vm.unwatchedOnly.collectAsState()
+    val sort = sortMap[kind] ?: AppViewModel.VodSort.Added
+    val unwatchedOnly = unwatchedMap[kind] ?: false
+    val films = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet) {
+        if (kind == VodKind.Films) vm.arrange(kind, selected, vm.filmsFor(selected, data, resume, query),
+            { movieKey(it.id) }, { it.name }, { it.year }, { it.rating }, { it.added }) else emptyList()
     }
-    val shows = remember(kind, data, resume, selected, query, favs) {
-        if (kind == VodKind.Series) vm.seriesFor(selected, data, resume, query) else emptyList()
+    val shows = remember(kind, data, resume, selected, query, favs, sort, unwatchedOnly, watchedSet) {
+        if (kind == VodKind.Series) vm.arrange(kind, selected, vm.seriesFor(selected, data, resume, query),
+            { "s:${it.id}" }, { it.name }, { it.year }, { it.rating }, { it.added }) else emptyList()
     }
     val posters = remember(films, shows, resume, favs, watchedSet) {
         val byKey = resume.associateBy { it.key }
@@ -201,6 +207,19 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                         Text(q, color = TT.Soft, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                                     }
                                 }
+                            }
+                        }
+                    }
+                    // v0.5.3: sort and Unwatched only, for category lists.
+                    if (selected != VOD_SEARCH && selected != VOD_CONTINUE) {
+                        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (selected != VOD_NEW) {
+                                TvTile(onClick = { vm.cycleVodSort(kind) }, radius = 999.dp, restColor = TT.Raised, focusedColor = TT.CardFocus) {
+                                    Text("Sort: ${sort.label}", color = TT.Soft, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                                }
+                            }
+                            TvTile(onClick = { vm.toggleUnwatchedOnly(kind) }, selected = unwatchedOnly, selectedColor = TT.Accent, radius = 999.dp, restColor = TT.Raised, focusedColor = TT.CardFocus) {
+                                Text(if (unwatchedOnly) "✓ Unwatched only" else "Unwatched only", color = if (unwatchedOnly) Color.White else TT.Soft, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                             }
                         }
                     }
@@ -468,6 +487,8 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
     val watched by vm.vodWatched.collectAsState()
     val epRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var returnTo by remember { mutableStateOf<String?>(null) }
+    // v0.5.3: part-watched episode: ask Resume or Start over.
+    var resumeAsk by remember { mutableStateOf<Episode?>(null) }
 
     Box(Modifier.fillMaxSize().background(TT.Bg)) {
         DetailBackdrop(vm.posterUrl(d?.backdrop) ?: vm.posterUrl(show.cover))
@@ -476,7 +497,10 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                 PosterImage(vm.posterUrl(show.cover), show.name, 110)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(show.name, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val meta = listOfNotNull(show.year, show.rating?.let { "★ $it" }, d?.genre, if (seasons.isNotEmpty()) "${seasons.size} season${if (seasons.size == 1) "" else "s"}" else null)
+                    val allEps = d?.seasons?.values?.flatten().orEmpty()
+                    val leftEps = allEps.count { episodeKey(it.id) !in watched }
+                    val epInfo = if (allEps.isEmpty()) null else "${allEps.size} episodes" + if (leftEps in 1 until allEps.size) "  ·  $leftEps left" else if (leftEps == 0) "  ·  all watched" else ""
+                    val meta = listOfNotNull(show.year, show.rating?.let { "★ $it" }, d?.genre, if (seasons.isNotEmpty()) "${seasons.size} season${if (seasons.size == 1) "" else "s"}" else null, epInfo)
                         .filter { it.isNotBlank() }
                     if (meta.isNotEmpty()) Text(meta.joinToString("   ·   "), color = TT.Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val favs by vm.vodFavourites.collectAsState()
@@ -523,7 +547,7 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                         itemsIndexed(episodes, key = { _, e -> e.id }) { i, ep ->
                             val r = byKey[episodeKey(ep.id)]
                             TvTile(
-                                onClick = { vm.playEpisode(show, ep, fromStart = false) },
+                                onClick = { if (r != null) resumeAsk = ep else vm.playEpisode(show, ep, fromStart = true) },
                                 onLongClick = { actionEp = ep },
                                 radius = 8.dp,
                                 restColor = TT.Card.copy(alpha = 0.92f),
@@ -577,11 +601,14 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                     Text("S${ep.season} E${ep.num}  ${ep.title}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     ActionButton("▶  Play from start", true, { actionEp = null; vm.playEpisode(show, ep, fromStart = true) }, Modifier.focusRequester(panelFocus))
                     ActionButton(if (epKey in watched) "Mark as not watched" else "✓  Mark as watched", false, {
-                        vm.setWatched(listOf(epKey), epKey !in watched, "S${ep.season} E${ep.num}")
+                        val w = epKey !in watched
+                        vm.setWatched(listOf(epKey), w, "S${ep.season} E${ep.num}")
+                        d?.let { vm.syncSeriesWatched(show, it, listOf(epKey), w) }
                         close()
                     })
                     ActionButton(if (seasonDone) "Mark season ${ep.season} as not watched" else "✓  Mark season ${ep.season} as watched", false, {
                         vm.setWatched(seasonKeys, !seasonDone, "season ${ep.season}")
+                        d?.let { vm.syncSeriesWatched(show, it, seasonKeys, !seasonDone) }
                         close()
                     })
                 }
@@ -590,6 +617,25 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                 delay(50)
                 runCatching { panelFocus.requestFocus() }
             }
+        }
+    }
+
+    resumeAsk?.let { ep ->
+        val r = byKey[episodeKey(ep.id)]
+        val askFocus = remember { FocusRequester() }
+        BackHandler { returnTo = ep.id; resumeAsk = null }
+        Box(Modifier.fillMaxSize().background(Color(0xB3070B16)), contentAlignment = Alignment.Center) {
+            Column(Modifier.background(TT.Card, RoundedCornerShape(14.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("S${ep.season} E${ep.num}  ${ep.title}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionButton("▶  Resume from ${mmss(r?.positionMs ?: 0)}", true, { resumeAsk = null; vm.playEpisode(show, ep, fromStart = false) }, Modifier.focusRequester(askFocus))
+                    ActionButton("Start over", false, { resumeAsk = null; vm.playEpisode(show, ep, fromStart = true) })
+                }
+            }
+        }
+        LaunchedEffect(ep.id) {
+            delay(50)
+            runCatching { askFocus.requestFocus() }
         }
     }
 

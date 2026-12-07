@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -78,14 +80,18 @@ fun GuideScreen(vm: AppViewModel) {
     val home = floor30(now)
     var row by remember { mutableIntStateOf(0) }
     var topRow by remember { mutableIntStateOf(0) }
-    var cursor by remember { mutableLongStateOf(now) }
-    var windowStart by remember { mutableLongStateOf(home) }
+    // v0.5.3: reopen at the same time as last time, if that is still in the guide's future.
+    val savedCursor = vm.guideCursor.takeIf { it >= now - 30 * MIN }
+    var cursor by remember { mutableLongStateOf(savedCursor ?: now) }
+    var windowStart by remember { mutableLongStateOf(savedCursor?.let { floor30(it) } ?: home) }
     var chipMode by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
 
     // Start on the channel last watched when it is in this category.
     LaunchedEffect(selected) {
-        val idx = channels.indexOfFirst { it.id == vm.lastFocusedId }.coerceAtLeast(0)
+        // v0.5.3: the channel the guide was last on, else the one last watched.
+        val idx = (channels.indexOfFirst { it.id == vm.guideChannelId }.takeIf { it >= 0 }
+            ?: channels.indexOfFirst { it.id == vm.lastFocusedId }).coerceAtLeast(0)
         row = idx
         topRow = (idx - 2).coerceAtLeast(0)
     }
@@ -96,6 +102,10 @@ fun GuideScreen(vm: AppViewModel) {
 
     val rowSafe = row.coerceIn(0, (channels.size - 1).coerceAtLeast(0))
     val channel = channels.getOrNull(rowSafe)
+    SideEffect {
+        vm.guideChannelId = channel?.id
+        vm.guideCursor = cursor
+    }
     val programmes = remember(channel?.id, now) { channel?.let { vm.programmesOf(it) }.orEmpty() }
     val focusedProg: Programme? = programmes.firstOrNull { it.start <= cursor && it.stop > cursor }
 
@@ -349,6 +359,20 @@ private fun GuideRow(
                         .then(if (isFocus) Modifier.shadow(10.dp, RoundedCornerShape(7.dp), ambientColor = TT.Accent, spotColor = TT.Accent) else Modifier)
                         .clip(RoundedCornerShape(7.dp))
                         .background(bg)
+                        // v0.5.3: thin progress line along the bottom of the programme on now.
+                        .then(
+                            if (isLive) Modifier.drawBehind {
+                                val f = ((now - p.start).toFloat() / (p.stop - p.start).coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val visibleStart = (a - p.start).toFloat() / (p.stop - p.start).coerceAtLeast(1)
+                                val visibleEnd = (b - p.start).toFloat() / (p.stop - p.start).coerceAtLeast(1)
+                                val local = ((f - visibleStart) / (visibleEnd - visibleStart).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
+                                drawRect(
+                                    color = if (isFocus) Color.White else TT.Accent,
+                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(size.width * local, 3.dp.toPx()),
+                                )
+                            } else Modifier,
+                        )
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

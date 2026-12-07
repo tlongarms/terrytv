@@ -163,7 +163,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 listOf(
                     CategoryRow(CAT_FAVOURITES, "Favourites", favs.count { it in keys }),
                     CategoryRow(CAT_RECENT, "Recent", recs.count { it in keys }),
-                ) + cats.filter { it.id !in hidden }
+                ).filter { it.id != CAT_RECENT || it.count > 0 } + cats.filter { it.id !in hidden && it.count > 0 }
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -473,6 +473,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.setSmoothPref(primary.key, seconds) }
         showToast(if (seconds > 0) "Smooth playback on for ${primary.name}: $seconds s cushion" else "Smooth playback off for ${primary.name}")
     }
+
+    val boostPrefs: StateFlow<Map<String, Int>> = settings.boostPrefs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Volume boost for a channel in dB; 0 is off (v0.5.3). */
+    fun boostFor(channel: Channel?): Int = channel?.let { boostPrefs.value[primaryOf(it).key] } ?: 0
+
+    fun setBoost(channel: Channel, db: Int) {
+        val primary = primaryOf(channel)
+        viewModelScope.launch { settings.setBoostPref(primary.key, db) }
+        showToast(if (db > 0) "Volume boost +$db dB for ${primary.name}" else "Volume boost off for ${primary.name}")
+    }
+
+    /** The channel Back would flip to, for the hint in the banner (v0.5.3). */
+    fun previousChannelHint(): Channel? = previous
+
+    /** Where the guide was, so reopening it goes back there (v0.5.3). */
+    var guideChannelId: Int? = null
+    var guideCursor: Long = 0L
 
     fun trackPrefFor(channel: Channel): TrackPref = trackPrefs.value[channel.key] ?: TrackPref()
 
@@ -792,6 +811,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (next != null && show != null) {
             _nextUp.value = NextUp(show, next) // the player counts down, then plays it
         } else {
+            // Last episode finished: the whole series counts as watched (Unwatched only filter).
+            if (show != null) viewModelScope.launch { settings.setVodWatched(listOf("s:${show.id}"), true) }
             closeVodPlayer()
         }
     }
@@ -997,5 +1018,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val keys = if (item.show != null) resumePoints.value.filter { it.seriesId == item.show.id }.map { it.key } else listOf(item.key)
         viewModelScope.launch { keys.forEach { settings.setResume(it, null, 0, null) } }
         showToast("Removed ${item.title} from Continue watching")
+    }
+
+    // ---- Films and Series sorting and filters (v0.5.3) ---------------------------------------------
+
+    enum class VodSort(val label: String) { Added("Recently added"), Name("A to Z"), Year("Year"), Rating("Rating") }
+
+    private val _vodSort = MutableStateFlow<Map<VodKind, VodSort>>(emptyMap())
+    val vodSort: StateFlow<Map<VodKind, VodSort>> = _vodSort.asStateFlow()
+    private val _unwatchedOnly = MutableStateFlow<Map<VodKind, Boolean>>(emptyMap())
+    val unwatchedOnly: StateFlow<Map<VodKind, Boolean>> = _unwatchedOnly.asStateFlow()
+
+    fun cycleVodSort(kind: VodKind) {
+        val cur = _vodSort.value[kind] ?: VodSort.Added
+        _vodSort.value = _vodSort.value + (kind to VodSort.entries[(cur.ordinal + 1) % VodSort.entries.size])
+    }
+
+    fun toggleUnwatchedOnly(kind: VodKind) {
+        _unwatchedOnly.value = _unwatchedOnly.value + (kind to !(_unwatchedOnly.value[kind] ?: false))
+    }
+
+    /** Sort and filter a list for the grid; Continue, Recently added and Search keep their own order. */
+    fun <T> arrange(kind: VodKind, cat: String?, list: List<T>, key: (T) -> String, name: (T) -> String, year: (T) -> String?, rating: (T) -> String?, added: (T) -> Long): List<T> {
+        val watched = vodWatched.value
+        val filtered = if (_unwatchedOnly.value[kind] == true) list.filter { key(it) !in watched } else list
+        if (cat == VOD_CONTINUE || cat == VOD_NEW || cat == VOD_SEARCH || cat == null) return filtered
+        return when (_vodSort.value[kind] ?: VodSort.Added) {
+            VodSort.Added -> filtered.sortedByDescending(added)
+            VodSort.Name -> filtered.sortedBy { name(it).lowercase().removePrefix("the ") }
+            VodSort.Year -> filtered.sortedByDescending { year(it)?.take(4)?.toIntOrNull() ?: 0 }
+            VodSort.Rating -> filtered.sortedByDescending { rating(it)?.toDoubleOrNull() ?: 0.0 }
+        }
+    }
+
+    /** After marking episodes, keep the series' own watched flag in step (whole series done or not). */
+    fun syncSeriesWatched(show: SeriesItem, detail: SeriesDetail, changed: Collection<String>, watched: Boolean) {
+        val all = detail.seasons.values.flatten().map { episodeKey(it.id) }
+        val nowWatched = (vodWatched.value + if (watched) changed else emptyList()) - (if (watched) emptySet() else changed.toSet())
+        val done = all.isNotEmpty() && all.all { it in nowWatched }
+        viewModelScope.launch { settings.setVodWatched(listOf("s:${show.id}"), done) }
     }
 }

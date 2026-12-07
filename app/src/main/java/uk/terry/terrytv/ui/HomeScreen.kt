@@ -81,7 +81,7 @@ fun HomeScreen(vm: AppViewModel) {
     val railCats = remember(categories, continueItems.size) {
         if (continueItems.isEmpty()) categories
         else {
-            val at = categories.indexOfFirst { it.id == CAT_RECENT }.let { if (it < 0) 0 else it + 1 }
+            val at = categories.indexOfLast { it.id == CAT_FAVOURITES || it.id == CAT_RECENT } + 1
             categories.take(at) + CategoryRow(CAT_CONTINUE_HOME, "Continue watching", continueItems.size) + categories.drop(at)
         }
     }
