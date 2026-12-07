@@ -38,6 +38,7 @@ class SettingsStore(private val context: Context) {
         val deviceName = stringPreferencesKey("device_name")
         val vodWatched = stringPreferencesKey("vod_watched")
         val vodTracks = stringPreferencesKey("vod_tracks")
+        val vodSearches = stringPreferencesKey("vod_searches")
         val checkinDay = stringPreferencesKey("checkin_day")
     }
 
@@ -151,6 +152,26 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setVodTracks(audio: String?, text: String?) {
         context.dataStore.edit { it[Keys.vodTracks] = audio.orEmpty() + SEP_FIELD + text.orEmpty() }
+    }
+
+    /** Recent Films and Series searches (v0.5.3): kind to newest-first queries, five each. */
+    val vodSearches: Flow<Map<String, List<String>>> = context.dataStore.data.map { p ->
+        split(p[Keys.vodSearches]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            if (parts.size == 2 && parts[1].isNotBlank()) parts[0] to parts[1] else null
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    suspend fun addVodSearch(kind: String, query: String) {
+        val q = query.trim()
+        if (q.length < 2) return
+        context.dataStore.edit { p ->
+            val all = split(p[Keys.vodSearches]).filter { it.contains(SEP_FIELD) }
+            val mine = all.filter { it.startsWith(kind + SEP_FIELD) }.map { it.substringAfter(SEP_FIELD) }
+            val others = all.filter { !it.startsWith(kind + SEP_FIELD) }
+            val next = (listOf(q) + mine.filter { !it.equals(q, ignoreCase = true) }).take(5)
+            p[Keys.vodSearches] = (next.map { kind + SEP_FIELD + it } + others).joinToString(SEP_LINE)
+        }
     }
 
     /** Name of this TV in check-ins (FB7); empty means a default from the model. */

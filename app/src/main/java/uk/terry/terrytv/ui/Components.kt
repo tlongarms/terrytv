@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -339,5 +342,36 @@ fun friendlyError(e: androidx.media3.common.PlaybackException, live: Boolean): S
         in 4000..4999 -> "This TV can't play this video format."
         in 5000..5999 -> "This TV can't play this sound format. Try another audio track with ☰."
         else -> if (live) "The channel stopped. Press OK to try again or pick another channel." else "Playback stopped unexpectedly. Press Back and try again."
+    }
+}
+
+/**
+ * A yes/no question over the screen (v0.5.3). Cancel has focus first, so a stray OK changes nothing;
+ * Back also cancels.
+ */
+@Composable
+fun ConfirmPanel(title: String, detail: String?, confirmLabel: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    val cancelFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.activity.compose.BackHandler { onCancel() }
+    Box(Modifier.fillMaxSize().background(Color(0xB3070B16)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 560.dp).background(TT.Card, RoundedCornerShape(14.dp)).padding(26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            detail?.let { Text(it, color = TT.Soft, fontSize = 13.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvTile(onClick = onCancel, radius = 8.dp, restColor = TT.Raised, modifier = Modifier.focusRequester(cancelFocus)) {
+                    Text("Cancel", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                }
+                TvTile(onClick = onConfirm, radius = 8.dp, restColor = TT.Live.copy(alpha = 0.85f)) {
+                    Text(confirmLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { cancelFocus.requestFocus() }
     }
 }

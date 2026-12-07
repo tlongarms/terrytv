@@ -190,6 +190,19 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                             ),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         )
+                        // v0.5.3: recent searches, one press to run again.
+                        val recentMap by vm.vodSearches.collectAsState()
+                        val recent = recentMap[kind.name].orEmpty()
+                        if (recent.isNotEmpty() && query.trim().length < 2) {
+                            Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Recent", color = TT.Dim, fontSize = 11.sp)
+                                recent.forEach { q ->
+                                    TvTile(onClick = { vm.setVodQuery(kind, q) }, radius = 999.dp, restColor = TT.Raised, focusedColor = TT.CardFocus) {
+                                        Text(q, color = TT.Soft, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (posters.isEmpty()) {
                         val msg = when (selected) {
@@ -211,6 +224,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                     p = p,
                                     onClick = {
                                         vm.vodLastFocused[kind] = p.id
+                                        if (selected == VOD_SEARCH) vm.rememberVodSearch(kind)
                                         if (kind == VodKind.Films) films.getOrNull(i)?.let { vm.openFilm(it) }
                                         else shows.getOrNull(i)?.let { vm.openSeries(it) }
                                     },

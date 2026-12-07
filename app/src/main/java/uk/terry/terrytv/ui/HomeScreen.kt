@@ -86,6 +86,8 @@ fun HomeScreen(vm: AppViewModel) {
         }
     }
     val contVisible = showContinue && continueItems.isNotEmpty()
+    // v0.5.3: hold OK on a Continue watching item to remove it, after a confirmation.
+    var confirmRemove by remember { mutableStateOf<AppViewModel.ContinueItem?>(null) }
 
     var focused by remember { mutableStateOf<Channel?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
@@ -147,7 +149,7 @@ fun HomeScreen(vm: AppViewModel) {
                 if (contVisible) {
                     LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(continueItems, key = { _, c -> c.key }) { _, item ->
-                            ContinueCard(item, onClick = { vm.openContinue(item) })
+                            ContinueCard(item, onClick = { vm.openContinue(item) }, onLongClick = { confirmRemove = item })
                         }
                     }
                 } else Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -196,6 +198,16 @@ fun HomeScreen(vm: AppViewModel) {
             "Menu" to "Guide",
             "0-9" to "Jump",
             *(if (inFavourites) arrayOf("Right" to "Move favourite") else emptyArray<Pair<String, String>>()),
+        )
+    }
+
+    confirmRemove?.let { item ->
+        ConfirmPanel(
+            title = "Remove ${item.title} from Continue watching?",
+            detail = "Your place will be forgotten. You can still find it in Films or Series.",
+            confirmLabel = "Remove",
+            onConfirm = { vm.removeFromContinue(item); confirmRemove = null },
+            onCancel = { confirmRemove = null },
         )
     }
 
@@ -415,8 +427,8 @@ private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: L
 private const val CAT_CONTINUE_HOME = "__continue_home"
 
 @Composable
-private fun ContinueCard(item: AppViewModel.ContinueItem, onClick: () -> Unit) {
-    TvTile(onClick = onClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = Modifier.fillMaxWidth()) {
+private fun ContinueCard(item: AppViewModel.ContinueItem, onClick: () -> Unit, onLongClick: () -> Unit) {
+    TvTile(onClick = onClick, onLongClick = onLongClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp, 54.dp).clip(RoundedCornerShape(4.dp)).background(TT.Raised)) {
                 if (item.image != null) AsyncImage(model = item.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

@@ -980,4 +980,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val notes = ReleaseNotes.since(current - 2, current)
         if (notes.isNotEmpty()) _whatsNew.value = notes
     }
+
+    // ---- More quality of life (v0.5.3) -------------------------------------------------------------
+
+    val vodSearches: StateFlow<Map<String, List<String>>> = settings.vodSearches
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Remembers a search once something from its results is opened. */
+    fun rememberVodSearch(kind: VodKind) {
+        val q = _vodQuery.value[kind].orEmpty()
+        viewModelScope.launch { settings.addVodSearch(kind.name, q) }
+    }
+
+    /** Removes a film or a whole series from Continue watching (after the user confirms). */
+    fun removeFromContinue(item: ContinueItem) {
+        val keys = if (item.show != null) resumePoints.value.filter { it.seriesId == item.show.id }.map { it.key } else listOf(item.key)
+        viewModelScope.launch { keys.forEach { settings.setResume(it, null, 0, null) } }
+        showToast("Removed ${item.title} from Continue watching")
+    }
 }

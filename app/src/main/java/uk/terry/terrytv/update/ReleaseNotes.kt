@@ -12,6 +12,8 @@ object ReleaseNotes {
             "Hold OK on an episode to play from the start or mark it (or the season) as watched",
             "Your subtitle and audio choice carries on to the next film or episode",
             "Clearer messages when something won't play, and hold Back to jump Home",
+            "In a film, ⏪ jumps back 10 s and shows subtitles for a moment",
+            "Recent searches in Films and Series, and hold OK to remove from Continue watching",
         )),
         10 to ("0.5.2" to listOf(
             "★ Favourites is always in the Films and Series lists, ready for your first one",

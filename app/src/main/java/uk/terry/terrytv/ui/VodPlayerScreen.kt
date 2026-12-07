@@ -65,6 +65,8 @@ fun VodPlayerScreen(vm: AppViewModel) {
     val play by vm.vodPlay.collectAsState()
     val nextUp by vm.nextUp.collectAsState()
     var countdown by remember { mutableIntStateOf(10) }
+    // v0.5.3: Rewind jumps back 10 s and shows subtitles for a moment ("what did they say?").
+    var subsBoost by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     // Providers send films and episodes through several redirects, and some hops switch between
     // http and https. The default player refuses that switch (ERROR_CODE_IO_BAD_HTTP_STATUS), so allow it.
@@ -169,6 +171,15 @@ fun VodPlayerScreen(vm: AppViewModel) {
         }
     }
 
+    LaunchedEffect(subsBoost) {
+        if (subsBoost == 0) return@LaunchedEffect
+        delay(15_000)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        subsBoost = 0
+    }
+
     // v0.5.3: "Next episode in 10" countdown, then it plays; OK plays now, Back cancels.
     LaunchedEffect(nextUp) {
         if (nextUp == null) return@LaunchedEffect
@@ -230,7 +241,23 @@ fun VodPlayerScreen(vm: AppViewModel) {
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); overlayToken++; true }
                     AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); overlayToken++; true }
-                    AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000L * step); true }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000L * step); true }
+                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        seekBy(-10_000L * step)
+                        val showingSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                        val hasSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+                        if (repeat == 0 && hasSubs && !showingSubs) {
+                            val saved = vm.vodTracks.value.second?.takeIf { it != "off" } ?: "en"
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setPreferredTextLanguage(saved)
+                                .build()
+                            subsBoost++
+                        } else if (subsBoost > 0) {
+                            subsBoost++ // already showing because of a rewind: keep them a little longer
+                        }
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000L * step); true }
                     AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN, AndroidKeyEvent.KEYCODE_INFO -> { overlayToken++; true }
                     AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_CAPTIONS -> { menuOpen = true; true }
@@ -278,7 +305,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
                     else -> null
                 }
                 if (note != null) Text(note, color = if (error != null) TT.Error else TT.Accent, fontSize = 14.sp)
-                Text("OK  Pause / play     Left / Right  Back 10 s / forward 30 s (hold to go faster)     Menu  Audio and subtitles     Back  Stop", color = TT.Muted, fontSize = 12.sp)
+                Text("OK  Pause / play     Left / Right  Back 10 s / forward 30 s     ⏪  Back 10 s with subtitles     Menu  Audio and subtitles     Back  Stop", color = TT.Muted, fontSize = 12.sp)
             }
         }
 
