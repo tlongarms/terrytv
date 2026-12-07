@@ -75,7 +75,15 @@ data class VodPlay(
     val startAtMs: Long,
     val seriesId: Int? = null,
     val episode: Episode? = null,
+    /** Where Back from the player goes; set for catch-up, which returns to live TV (v0.6). */
+    val returnTo: Screen? = null,
 )
+
+/** Two channels at once (v0.6): side by side, or a second channel in the corner. */
+enum class DualLayout { Side, Corner }
+
+/** Which picture has the sound in two-channel mode. For the corner layout, Left is the main picture. */
+enum class DualSound { Focus, Left, Right, Both }
 
 const val CAT_FAVOURITES = "__favourites"
 const val CAT_RECENT = "__recent"
@@ -587,6 +595,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goHome() {
+        _second.value = null
         _nextUp.value = null
         detailFromHome = false
         _screen.value = if (_config.value == null) Screen.Settings else Screen.Home
@@ -819,6 +828,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called every few seconds and on exit. Near the end counts as watched and clears the point. */
     fun saveVodPosition(play: VodPlay, positionMs: Long, durationMs: Long) {
+        if (play.key.startsWith("c:")) return // catch-up is not tracked as a film or episode
         if (positionMs < 15_000 && play.startAtMs == 0L) return
         val finished = durationMs > 0 && (durationMs - positionMs < 120_000 || positionMs > durationMs * 0.95)
         viewModelScope.launch {
@@ -833,6 +843,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Playback reached the end: next episode for a series, otherwise back to the details. */
     fun onVodEnded() {
         val play = _vodPlay.value ?: return
+        if (play.key.startsWith("c:")) { closeVodPlayer(); return }
         viewModelScope.launch {
             settings.setResume(play.key, null, 0, play.seriesId)
             settings.setVodWatched(listOf(play.key), true)
@@ -864,7 +875,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeVodPlayer() {
         _nextUp.value = null
+        val back = _vodPlay.value?.returnTo
         _vodPlay.value = null
+        if (back != null) { _screen.value = back; return }
         _screen.value = if (_vodTarget.value != null) Screen.VodDetail else Screen.Films
     }
 
@@ -1185,4 +1198,105 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** True while "Are you still watching?" is on screen; the players leave the remote to it. */
     val stillAsking = MutableStateFlow(false)
     fun touch() { lastInputAt = System.currentTimeMillis() }
+
+    // ---- Catch-up, restart and pause (v0.6) -----------------------------------------------------------
+
+    private var serverZone: String? = null
+    private var serverZoneChecked = false
+
+    private suspend fun zone(cfg: ServerConfig): String? {
+        if (!serverZoneChecked) {
+            serverZone = runCatching { api.serverTimezone(cfg) }.getOrNull()
+            serverZoneChecked = true
+        }
+        return serverZone
+    }
+
+    /** Days of catch-up on a channel (any of its versions); 0 = none. */
+    fun archiveDaysOf(channel: Channel?): Int = channel?.let { c -> variantsOf(primaryOf(c)).maxOf { it.archiveDays } } ?: 0
+
+    private fun archiveVersionOf(channel: Channel): Channel? = variantsOf(primaryOf(channel)).firstOrNull { it.archiveDays > 0 }
+
+    suspend fun catchupFor(channel: Channel): List<Programme> {
+        val cfg = _config.value ?: return emptyList()
+        val v = archiveVersionOf(channel) ?: return emptyList()
+        val oldest = System.currentTimeMillis() - v.archiveDays * 24L * 60 * 60 * 1000
+        return runCatching { api.catchupListings(cfg, v.id) }.getOrDefault(emptyList()).filter { it.start >= oldest }
+    }
+
+    /** Plays [minutes] of [channel] from [startMs] through the provider's catch-up; Back returns to live TV. */
+    fun playFromArchive(channel: Channel, startMs: Long, minutes: Int, title: String, subtitle: String?) {
+        val cfg = _config.value ?: return
+        val v = archiveVersionOf(channel) ?: return
+        viewModelScope.launch {
+            val url = api.timeshiftUrl(cfg, v.id, startMs, minutes, zone(cfg))
+            _vodPlay.value = VodPlay(url, title, subtitle, "c:${v.id}:$startMs", 0L, returnTo = Screen.Player)
+            _screen.value = Screen.VodPlayer
+        }
+    }
+
+    fun playCatchup(channel: Channel, p: Programme) {
+        val mins = ((p.stop - p.start) / 60_000).toInt() + 2
+        playFromArchive(channel, p.start, mins, p.title, "${primaryOf(channel).name}  ·  catch-up from ${hhmm(p.start)}")
+    }
+
+    /** Restart what's on now from its beginning (channels with catch-up). */
+    fun restartProgramme(channel: Channel): Boolean {
+        if (archiveDaysOf(channel) == 0) return false
+        val nowP = nowNextOf(channel, System.currentTimeMillis()).first ?: return false
+        val mins = ((nowP.stop - nowP.start) / 60_000).toInt() + 5
+        playFromArchive(channel, nowP.start, mins, nowP.title, "${primaryOf(channel).name}  ·  from the start")
+        return true
+    }
+
+    /** Carry on from where live TV was paused, through catch-up. */
+    fun resumeFromPause(channel: Channel, pausedAt: Long): Boolean {
+        if (archiveDaysOf(channel) == 0) return false
+        val nowP = nowNextOf(channel, pausedAt).first
+        val mins = (((nowP?.stop ?: (pausedAt + 3 * 60 * 60_000)) - pausedAt) / 60_000).toInt().coerceAtLeast(30) + 60
+        playFromArchive(channel, pausedAt, mins, nowP?.title ?: primaryOf(channel).name, "${primaryOf(channel).name}  ·  paused at ${hhmm(pausedAt)}")
+        return true
+    }
+
+    // ---- Two channels: side by side and picture in picture (v0.6) --------------------------------------
+
+    private val _second = MutableStateFlow<Channel?>(null)
+    val second: StateFlow<Channel?> = _second.asStateFlow()
+    val dualLayout = MutableStateFlow(DualLayout.Side)
+    val dualSound = MutableStateFlow(DualSound.Focus)
+    /** Focus on the second picture (right tile, or the corner). */
+    val focusSecond = MutableStateFlow(false)
+    /** Corner position 0 top right, 1 bottom right, 2 bottom left, 3 top left. */
+    val cornerPos = MutableStateFlow(0)
+
+    fun startDual(layout: DualLayout, ch: Channel) {
+        dualLayout.value = layout
+        dualSound.value = if (layout == DualLayout.Side) DualSound.Focus else DualSound.Left
+        focusSecond.value = false
+        _second.value = primaryOf(ch)
+    }
+
+    fun setSecond(ch: Channel) { _second.value = primaryOf(ch) }
+
+    fun closeSecond() {
+        val keepSecond = focusSecond.value && dualLayout.value == DualLayout.Side
+        val s = _second.value
+        _second.value = null
+        focusSecond.value = false
+        if (keepSecond && s != null) play(s) // the focused picture carries on full screen
+    }
+
+    fun swapDual() {
+        val main = _playing.value ?: return
+        val s = _second.value ?: return
+        _second.value = main
+        play(s)
+    }
+
+    fun toggleDualLayout() {
+        dualLayout.value = if (dualLayout.value == DualLayout.Side) DualLayout.Corner else DualLayout.Side
+        if (dualLayout.value == DualLayout.Corner && dualSound.value == DualSound.Focus) dualSound.value = DualSound.Left
+    }
+
+    fun secondStreamUrl(): String? = _second.value?.let { streamUrl(preferredVariant(it)) }
 }

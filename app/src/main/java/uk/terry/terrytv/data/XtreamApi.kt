@@ -68,6 +68,8 @@ class XtreamApi(
                 logo = o["stream_icon"].str()?.takeIf { it.isNotBlank() },
                 epgId = o["epg_channel_id"].str()?.takeIf { it.isNotBlank() },
                 quality = NameCleaner.quality(raw),
+                archiveDays = if (o["tv_archive"].str()?.toDoubleOrNull()?.toInt() == 1)
+                    (o["tv_archive_duration"].str()?.toDoubleOrNull()?.toInt() ?: 1).coerceAtLeast(1) else 0,
             )
         }.sortedWith(compareBy<Channel> { it.num }.thenBy { it.name })
     }
@@ -221,6 +223,42 @@ class XtreamApi(
         url.startsWith("http://") || url.startsWith("https://") -> url
         url.startsWith("/") -> cfg.base + url
         else -> "${cfg.base}/$url"
+    }
+
+    /** The server's own time zone, used for catch-up addresses (v0.6). */
+    suspend fun serverTimezone(cfg: ServerConfig): String? =
+        ((get(apiUrl(cfg, null)) as? JsonObject)?.get("server_info") as? JsonObject)?.get("timezone").str()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Past programmes on a channel with catch-up (v0.6), newest first. Xtream's full listing for one
+     * channel; titles usually arrive base64 encoded.
+     */
+    suspend fun catchupListings(cfg: ServerConfig, streamId: Int): List<Programme> {
+        val url = apiUrl(cfg, "get_simple_data_table").newBuilder().addQueryParameter("stream_id", streamId.toString()).build()
+        val list = (get(url) as? JsonObject)?.get("epg_listings") as? JsonArray ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return list.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val start = (o["start_timestamp"].str()?.toLongOrNull() ?: return@mapNotNull null) * 1000
+            val stop = (o["stop_timestamp"].str()?.toLongOrNull() ?: return@mapNotNull null) * 1000
+            if (stop > now) return@mapNotNull null
+            val archived = o["has_archive"].str()?.toDoubleOrNull()?.toInt()
+            if (archived == 0) return@mapNotNull null
+            Programme(start, stop, b64(o["title"].str()).ifBlank { "Programme" }, b64(o["description"].str()).takeIf { it.isNotBlank() })
+        }.sortedByDescending { it.start }
+    }
+
+    /** Catch-up / timeshift address: from [startMs] for [minutes], in the server's time zone (v0.6). */
+    fun timeshiftUrl(cfg: ServerConfig, streamId: Int, startMs: Long, minutes: Int, zone: String?): String {
+        val tz = runCatching { java.util.TimeZone.getTimeZone(zone ?: "Europe/London") }.getOrDefault(java.util.TimeZone.getTimeZone("Europe/London"))
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.UK).apply { timeZone = tz }
+        return "${cfg.base}/timeshift/${Uri.encode(cfg.user)}/${Uri.encode(cfg.pass)}/${minutes.coerceAtLeast(1)}/${fmt.format(java.util.Date(startMs))}/$streamId.ts"
+    }
+
+    private fun b64(s: String?): String {
+        if (s.isNullOrBlank()) return ""
+        return runCatching { String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), Charsets.UTF_8) }
+            .getOrNull()?.takeIf { it.isNotBlank() && it.none { c -> c == '\uFFFD' } } ?: s
     }
 
     fun streamUrl(cfg: ServerConfig, streamId: Int): String =

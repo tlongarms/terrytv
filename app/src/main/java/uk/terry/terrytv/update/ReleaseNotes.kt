@@ -6,6 +6,13 @@ package uk.terry.terrytv.update
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        13 to ("0.6.0" to listOf(
+            "Pause live TV with ⏯. Channels with catch-up can stay paused as long as you like",
+            "⏪ restarts the programme you're watching, on channels with catch-up",
+            "☰ → Catch up on this channel lists the last few days of programmes to watch",
+            "☰ → Watch two channels side by side, or put a second channel in the corner",
+            "With two channels, ⏯ switches layout, ◀ ▶ picks a side, and ☰ chooses which has sound",
+        )),
         12 to ("0.5.4" to listOf(
             "The channel banner shows the episode and a short description of what's on",
             "Hold OK on a film or series poster for Details, Play, Favourite and Mark as watched",

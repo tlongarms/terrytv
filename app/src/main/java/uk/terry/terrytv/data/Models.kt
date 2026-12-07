@@ -40,6 +40,8 @@ data class Channel(
     val epgId: String? = null,
     /** Quality tag taken from the provider name, shown as a badge: 4K, FHD, HD or SD. */
     val quality: String? = null,
+    /** Days of catch-up the provider keeps for this channel; 0 = none (v0.6). */
+    val archiveDays: Int = 0,
 )
 
 /** What is stored on the device so the app can open instantly without a refresh. */

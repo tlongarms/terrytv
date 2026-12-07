@@ -7,6 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.border
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableLongStateOf
+import uk.terry.terrytv.data.Programme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,6 +83,8 @@ internal data class TrackChoice(
     val smooth: Int? = null,
     /** Set for a volume boost choice in dB, 0 for off (v0.5.3). */
     val boost: Int? = null,
+    /** Set for an action such as starting side by side (v0.6). */
+    val action: String? = null,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -102,6 +109,64 @@ fun PlayerScreen(vm: AppViewModel) {
     var showReconnected by remember { mutableStateOf(false) }
     val boostMap by vm.boostPrefs.collectAsState()
     val boostDb = remember(channel?.id, boostMap) { vm.boostFor(channel) }
+
+    // ---- v0.6: two channels, pause, catch-up ----
+    val second by vm.second.collectAsState()
+    val layout by vm.dualLayout.collectAsState()
+    val sound by vm.dualSound.collectAsState()
+    val focusSecond by vm.focusSecond.collectAsState()
+    val cornerPos by vm.cornerPos.collectAsState()
+    val dual = second != null
+    var pickSecond by remember { mutableStateOf<DualLayout?>(null) }
+    var catchupOpen by remember { mutableStateOf(false) }
+    var pausedAt by remember { mutableStateOf<Long?>(null) }
+    val archiveDays = remember(channel?.id) { vm.archiveDaysOf(channel) }
+
+    val secondPlayer = remember(second?.id) { second?.let { ExoPlayer.Builder(context).build().apply { playWhenReady = true } } }
+    DisposableEffect(secondPlayer) { onDispose { secondPlayer?.release() } }
+    LaunchedEffect(secondPlayer) {
+        val sp = secondPlayer ?: return@LaunchedEffect
+        val url = vm.secondStreamUrl() ?: return@LaunchedEffect
+        sp.setMediaItem(MediaItem.fromUri(url))
+        sp.prepare()
+    }
+    DisposableEffect(secondPlayer) {
+        val sp = secondPlayer
+        var tries = 0
+        val l = object : Player.Listener {
+            override fun onPlayerError(e: PlaybackException) {
+                if (tries++ < 3) { sp?.prepare(); sp?.playWhenReady = true } // quiet reconnect for the second picture
+            }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) tries = 0 }
+        }
+        sp?.addListener(l)
+        onDispose { sp?.removeListener(l) }
+    }
+    // Which picture has the sound.
+    val (mainVol, secVol) = if (!dual) 1f to 0f else when (layout) {
+            DualLayout.Side -> when (sound) {
+                DualSound.Focus -> if (focusSecond) 0f to 1f else 1f to 0f
+                DualSound.Left -> 1f to 0f
+                DualSound.Right -> 0f to 1f
+                DualSound.Both -> if (focusSecond) 0.45f to 1f else 1f to 0.45f
+            }
+            DualLayout.Corner -> when (sound) {
+                DualSound.Right -> 0f to 1f
+                DualSound.Both -> 1f to 0.45f
+                else -> 1f to 0f
+            }
+        }
+    SideEffect {
+        player.volume = mainVol
+        secondPlayer?.volume = secVol
+    }
+    var pausedFor by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(pausedAt) {
+        while (pausedAt != null) {
+            pausedFor = System.currentTimeMillis() - (pausedAt ?: break)
+            delay(1_000)
+        }
+    }
 
     var error by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
@@ -173,6 +238,7 @@ fun PlayerScreen(vm: AppViewModel) {
     }
 
     LaunchedEffect(variant?.id, player) {
+        pausedAt = null
         SmoothPlayback.recovered.set(0)
         val v = variant ?: return@LaunchedEffect
         error = null
@@ -279,14 +345,30 @@ fun PlayerScreen(vm: AppViewModel) {
         }
     }
 
-    LaunchedEffect(listOpen, menuOpen) {
-        if (!listOpen && !menuOpen) runCatching { rootFocus.requestFocus() }
+    LaunchedEffect(listOpen, menuOpen, catchupOpen) {
+        if (!listOpen && !menuOpen && !catchupOpen) runCatching { rootFocus.requestFocus() }
+    }
+
+    fun resumeLive() {
+        val at = pausedAt ?: return
+        pausedAt = null
+        val ch = channel ?: return
+        when {
+            System.currentTimeMillis() - at < 45_000 -> player.play() // still in the player's own buffer
+            vm.resumeFromPause(ch, at) -> Unit // catch-up carries on from the pause
+            else -> {
+                variant?.let { start(it) } // no catch-up here: back to live
+                player.playWhenReady = true
+                vm.showToast("Back to live - this channel can only pause for about a minute")
+            }
+        }
     }
 
     BackHandler {
         when {
             menuOpen -> menuOpen = false
-            listOpen -> listOpen = false
+            listOpen -> { listOpen = false; pickSecond = null }
+            dual -> vm.showToast("☰ → Close second channel to go back to one")
             backArmed -> vm.goHome()
             vm.previousChannel() -> backArmed = true
             else -> vm.goHome()
@@ -301,7 +383,7 @@ fun PlayerScreen(vm: AppViewModel) {
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (vm.stillAsking.value) return@onPreviewKeyEvent false // v0.5.4: the question has the remote
-                if (listOpen || menuOpen) {
+                if (listOpen || menuOpen || catchupOpen) {
                     if (ev.type == KeyEventType.KeyDown) listToken++
                     return@onPreviewKeyEvent false
                 }
@@ -314,12 +396,33 @@ fun PlayerScreen(vm: AppViewModel) {
                         channel?.let { vm.toggleFavourite(it) }
                     } else if (ev.type == KeyEventType.KeyUp) {
                         if (longPressHandled) longPressHandled = false
+                        else if (pausedAt != null) resumeLive()
                         else if (bannerVisible && !showDetails) { showDetails = true; bannerToken++ }
                         else bannerToken++
                     }
                     return@onPreviewKeyEvent true
                 }
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val isPlayPause = code == AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == AndroidKeyEvent.KEYCODE_MEDIA_PLAY || code == AndroidKeyEvent.KEYCODE_MEDIA_PAUSE
+                if (dual) {
+                    // v0.6: two channels showing.
+                    when {
+                        isPlayPause -> { vm.toggleDualLayout(); return@onPreviewKeyEvent true }
+                        layout == DualLayout.Side && code == AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { vm.focusSecond.value = false; return@onPreviewKeyEvent true }
+                        layout == DualLayout.Side && code == AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { vm.focusSecond.value = true; return@onPreviewKeyEvent true }
+                    }
+                } else {
+                    // v0.6: pause and rewind live TV.
+                    if (isPlayPause) {
+                        if (pausedAt == null) { player.pause(); pausedAt = System.currentTimeMillis() } else resumeLive()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (code == AndroidKeyEvent.KEYCODE_MEDIA_REWIND) {
+                        val ch = channel
+                        if (ch == null || !vm.restartProgramme(ch)) vm.showToast("Rewind needs catch-up, which this channel doesn't have")
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 when (code) {
                     AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_PAGE_UP -> { vm.zap(+1); true }
                     AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_DOWN -> { vm.zap(-1); true }
@@ -344,30 +447,89 @@ fun PlayerScreen(vm: AppViewModel) {
             update = { view ->
                 if (view.player !== player) view.player = player
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (dual && layout == DualLayout.Side) Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).aspectRatio(16f / 9f)
+            else Modifier.fillMaxSize(),
         )
 
+        // v0.6: the second picture, side by side or in a corner. A SurfaceView set as a media overlay
+        // draws above the main picture.
+        val sp = secondPlayer
+        if (dual && sp != null) {
+            val secondMod = if (layout == DualLayout.Side) Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.5f).aspectRatio(16f / 9f)
+            else Modifier.align(
+                when (cornerPos) { 1 -> Alignment.BottomEnd; 2 -> Alignment.BottomStart; 3 -> Alignment.TopStart; else -> Alignment.TopEnd },
+            ).padding(24.dp).fillMaxWidth(0.3f).aspectRatio(16f / 9f)
+            AndroidView(
+                factory = { ctx -> android.view.SurfaceView(ctx).apply { setZOrderMediaOverlay(true) } },
+                update = { view -> sp.setVideoSurfaceView(view) },
+                modifier = secondMod,
+            )
+            // Blue outline on the focused picture, and a speaker on whichever has sound.
+            if (layout == DualLayout.Side) {
+                Box(
+                    Modifier.align(if (focusSecond) Alignment.CenterEnd else Alignment.CenterStart).fillMaxWidth(0.5f).aspectRatio(16f / 9f)
+                        .border(3.dp, TT.Accent),
+                )
+            }
+            val mainHasSound = mainVol > 0f
+            val secondHasSound = secVol > 0f
+            if (mainHasSound) {
+                Text(
+                    "🔊", fontSize = 16.sp,
+                    modifier = Modifier.align(if (layout == DualLayout.Side) Alignment.TopStart else Alignment.BottomStart).padding(if (layout == DualLayout.Side) 70.dp else 24.dp)
+                        .background(TT.Overlay, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            if (secondHasSound) {
+                Text(
+                    "🔊", fontSize = 16.sp,
+                    modifier = Modifier.align(if (layout == DualLayout.Side) Alignment.TopEnd else when (cornerPos) { 1 -> Alignment.BottomEnd; 2 -> Alignment.BottomStart; 3 -> Alignment.TopStart; else -> Alignment.TopEnd })
+                        .padding(if (layout == DualLayout.Side) 70.dp else 32.dp)
+                        .background(TT.Overlay, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+
+        // v0.6: paused live TV.
+        pausedAt?.let {
+            Column(
+                Modifier.align(Alignment.Center).background(TT.Overlay, RoundedCornerShape(14.dp)).padding(horizontal = 30.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val secs = pausedFor / 1000
+                Text("❚❚  Paused  ${secs / 60}:${"%02d".format(secs % 60)}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (archiveDays > 0) "Pause as long as you like. ⏯ or OK carries on from here."
+                    else "⏯ or OK carries on. After about a minute this channel jumps back to live.",
+                    color = TT.Soft, fontSize = 13.sp,
+                )
+            }
+        }
+
         val ch = channel
-        if (ch != null && watermark && !bannerVisible) {
+        // With two channels side by side, the banner describes the focused one.
+        val bch = if (dual && focusSecond && layout == DualLayout.Side) second ?: ch else ch
+        if (ch != null && watermark && !bannerVisible && !dual) {
             Box(Modifier.align(Alignment.TopEnd).padding(28.dp).graphicsLayer { alpha = 0.55f }) {
                 ChannelLogo(vm.logoUrl(ch), ch.name, 44.dp)
             }
         }
 
-        if (ch != null && (bannerVisible || error != null || backArmed || retries > 0 || showReconnected || (smoothSecs > 0 && bufferingNow))) {
-            val (nowP, nextP) = remember(ch.id, now, guide) { vm.nowNextOf(ch, now) }
+        if (bch != null && (bannerVisible || error != null || backArmed || retries > 0 || showReconnected || (smoothSecs > 0 && bufferingNow))) {
+            val (nowP, nextP) = remember(bch.id, now, guide) { vm.nowNextOf(bch, now) }
             val note = when {
                 error != null -> error!!
                 retries > 0 -> "Reconnecting… ($retries of $MAX_RETRIES)"
                 smoothSecs > 0 && bufferingNow -> "Smooth playback: building a $smoothSecs s cushion…"
                 backArmed -> "Press Back again for Home"
                 showReconnected -> "Reconnected ✓"
-                else -> vm.previousChannelHint()?.takeIf { it.id != ch.id }?.let { "Back  ${it.num}  ${it.name}" }
+                else -> vm.previousChannelHint()?.takeIf { it.id != bch.id }?.let { "Back  ${it.num}  ${it.name}" }
             }
             InfoBanner(
                 vm = vm,
-                channel = ch,
-                title = nowP?.title ?: ch.name,
+                channel = bch,
+                title = nowP?.title ?: bch.name,
                 episodeLine = nowP?.let { listOfNotNull(it.episode, it.subtitle).joinToString("  ·  ").ifEmpty { null } },
                 desc = nowP?.desc,
                 times = nowP?.let { "${hhmm(it.start)} - ${hhmm(it.stop)}" },
@@ -387,7 +549,23 @@ fun PlayerScreen(vm: AppViewModel) {
         StillWatching(vm, onPause = { player.stop() }, onResume = { player.prepare(); player.playWhenReady = true })
 
         if (listOpen && ch != null) {
-            ZapList(vm, vm.playingCategoryId(), ch.id) { vm.play(it); listOpen = false }
+            // v0.6: the list can pick the second channel (favourites first), or change the focused one.
+            val forSecond = pickSecond != null || (dual && focusSecond && layout == DualLayout.Side)
+            val cat = if (forSecond && vm.favourites.value.isNotEmpty()) CAT_FAVOURITES else vm.playingCategoryId()
+            ZapList(vm, cat, if (forSecond) (second?.id ?: ch.id) else ch.id) { picked ->
+                val starting = pickSecond
+                when {
+                    starting != null -> vm.startDual(starting, picked)
+                    forSecond -> vm.setSecond(picked)
+                    else -> vm.play(picked)
+                }
+                pickSecond = null
+                listOpen = false
+            }
+        }
+
+        if (catchupOpen && ch != null) {
+            CatchupPanel(vm, ch, onPick = { p -> catchupOpen = false; vm.playCatchup(ch, p) }, onClose = { catchupOpen = false })
         }
 
         if (menuOpen && ch != null) {
@@ -396,8 +574,43 @@ fun PlayerScreen(vm: AppViewModel) {
                 qualities = vm.variantsOf(ch).let { list -> if (list.size > 1) list else emptyList() },
                 smoothSecs = smoothSecs,
                 boostDb = boostDb,
+                extra = if (dual) buildList {
+                    add(TrackChoice(if (layout == DualLayout.Side) "Layout: move the second channel to the corner (⏯)" else "Layout: side by side (⏯)", -4, null, 0, null, false, action = "layout"))
+                    if (layout == DualLayout.Corner) {
+                        add(TrackChoice("Swap main and corner", -4, null, 0, null, false, action = "swap"))
+                        add(TrackChoice("Move the corner", -4, null, 0, null, false, action = "move"))
+                        listOf(DualSound.Left to "Sound: main picture", DualSound.Right to "Sound: corner", DualSound.Both to "Sound: both")
+                    } else {
+                        listOf(DualSound.Focus to "Sound: follows the highlighted side", DualSound.Left to "Sound: left only", DualSound.Right to "Sound: right only", DualSound.Both to "Sound: both")
+                    }.forEach { (s, label) -> add(TrackChoice(label, -4, null, 0, null, sound == s, action = "sound:${s.name}")) }
+                    add(TrackChoice(if (layout == DualLayout.Side && focusSecond) "Change the right-hand channel" else "Change the main channel", -4, null, 0, null, false, action = "change"))
+                    add(TrackChoice("Close second channel", -4, null, 0, null, false, action = "close"))
+                } else buildList {
+                    add(TrackChoice("Watch two channels side by side", -4, null, 0, null, false, action = "side"))
+                    add(TrackChoice("Picture in picture (second channel in a corner)", -4, null, 0, null, false, action = "pip"))
+                    if (archiveDays > 0) {
+                        add(TrackChoice("Restart this programme (⏪)", -4, null, 0, null, false, action = "restart"))
+                        add(TrackChoice("Catch up on this channel ($archiveDays day${if (archiveDays == 1) "" else "s"})", -4, null, 0, null, false, action = "catchup"))
+                    }
+                },
                 currentVariantId = variant?.id,
                 onPick = { choice ->
+                    choice.action?.let { a ->
+                        menuOpen = false
+                        when {
+                            a == "side" -> { pickSecond = DualLayout.Side; listOpen = true }
+                            a == "pip" -> { pickSecond = DualLayout.Corner; listOpen = true }
+                            a == "restart" -> vm.restartProgramme(ch)
+                            a == "catchup" -> catchupOpen = true
+                            a == "layout" -> vm.toggleDualLayout()
+                            a == "swap" -> vm.swapDual()
+                            a == "move" -> vm.cornerPos.value = (vm.cornerPos.value + 1) % 4
+                            a == "change" -> listOpen = true
+                            a == "close" -> vm.closeSecond()
+                            a.startsWith("sound:") -> vm.dualSound.value = DualSound.valueOf(a.removePrefix("sound:"))
+                        }
+                        return@TrackMenu
+                    }
                     if (choice.boost != null) {
                         vm.setBoost(ch, choice.boost)
                         menuOpen = false
@@ -557,10 +770,12 @@ internal fun TrackMenu(
     currentVariantId: Int?,
     smoothSecs: Int? = null,
     boostDb: Int? = null,
+    extra: List<TrackChoice> = emptyList(),
     onPick: (TrackChoice) -> Unit,
 ) {
-    val choices = remember(tracks, qualities, currentVariantId, smoothSecs, boostDb) {
+    val choices = remember(tracks, qualities, currentVariantId, smoothSecs, boostDb, extra) {
         val out = mutableListOf<TrackChoice>()
+        out.addAll(extra) // v0.6: two channels, catch-up and restart come first
         qualities.forEachIndexed { i, v ->
             val label = "Quality: " + (v.quality ?: "Version ${i + 1}") + (v.source?.let { " - $it" } ?: "") + (if (i == 0) " (best)" else "")
             out += TrackChoice(label, -1, null, 0, null, v.id == currentVariantId, variant = v)
@@ -624,5 +839,48 @@ internal fun TrackMenu(
     LaunchedEffect(Unit) {
         delay(100)
         runCatching { firstFocus.requestFocus() }
+    }
+}
+
+/** Past programmes on a channel with catch-up, newest first; OK plays one (v0.6). */
+@Composable
+private fun CatchupPanel(vm: AppViewModel, channel: Channel, onPick: (Programme) -> Unit, onClose: () -> Unit) {
+    var list by remember { mutableStateOf<List<Programme>?>(null) }
+    LaunchedEffect(channel.id) { list = vm.catchupFor(channel) }
+    BackHandler { onClose() }
+    val first = remember { FocusRequester() }
+    val dayFmt = remember { java.text.SimpleDateFormat("EEE d MMM", Locale.UK) }
+    Column(
+        Modifier.fillMaxHeight().width(460.dp).background(TT.Overlay).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Catch up  ·  ${channel.name}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        val l = list
+        when {
+            l == null -> Text("Loading…", color = TT.Soft, fontSize = 13.sp)
+            l.isEmpty() -> Text("Nothing to catch up on yet for this channel.", color = TT.Soft, fontSize = 13.sp)
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(l, key = { _, p -> p.start }) { i, p ->
+                    TvTile(
+                        onClick = { onPick(p) },
+                        radius = 8.dp,
+                        restColor = TT.Card,
+                        focusedColor = TT.CardFocus,
+                        modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(p.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${dayFmt.format(java.util.Date(p.start))}  ${hhmm(p.start)} - ${hhmm(p.stop)}", color = TT.Dim, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(list) {
+        if (!list.isNullOrEmpty()) {
+            delay(80)
+            runCatching { first.requestFocus() }
+        }
     }
 }
