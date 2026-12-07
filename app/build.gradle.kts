@@ -27,8 +27,8 @@ android {
         applicationId = "uk.terry.terrytv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.5.3"
+        versionCode = 12
+        versionName = "0.5.4"
         manifestPlaceholders["appLabel"] = "TerryTV"
         buildConfigField("String", "PRESET_SERVER", "\"\"")
         buildConfigField("String", "PRESET_USER", "\"\"")

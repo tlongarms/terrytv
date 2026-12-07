@@ -367,6 +367,8 @@ fun PlayerScreen(vm: AppViewModel) {
                 vm = vm,
                 channel = ch,
                 title = nowP?.title ?: ch.name,
+                episodeLine = nowP?.let { listOfNotNull(it.episode, it.subtitle).joinToString("  ·  ").ifEmpty { null } },
+                desc = nowP?.desc,
                 times = nowP?.let { "${hhmm(it.start)} - ${hhmm(it.stop)}" },
                 progress = nowP?.let { progressOf(it.start, it.stop, now) },
                 next = nextP?.let { "Next  ${hhmm(it.start)}  ${it.title}" },
@@ -436,6 +438,8 @@ private fun InfoBanner(
     vm: AppViewModel,
     channel: Channel,
     title: String,
+    episodeLine: String?,
+    desc: String?,
     times: String?,
     progress: Float?,
     next: String?,
@@ -467,6 +471,9 @@ private fun InfoBanner(
                 QualityBadge(vm.playingVariant.value?.quality ?: channel.quality)
             }
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // v0.5.4: episode and a short description, when the guide has them.
+            if (episodeLine != null) Text(episodeLine, fontSize = 14.sp, color = TT.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (desc != null) Text(desc, fontSize = 13.sp, color = TT.Muted, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (times != null && progress != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(times, fontFamily = Mono, fontSize = 14.sp, color = TT.Soft)

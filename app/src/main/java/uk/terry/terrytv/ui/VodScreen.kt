@@ -107,7 +107,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val posters = remember(films, shows, resume, favs, watchedSet) {
         val byKey = resume.associateBy { it.key }
         if (kind == VodKind.Films) {
-            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction, favourite = "m:${it.id}" in favs, watched = movieKey(it.id) in watchedSet) }
+            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction, favourite = "m:${it.id}" in favs, watched = movieKey(it.id) in watchedSet, isNew = isRecent(it.added)) }
         } else {
             val seriesWithResume = resume.mapNotNull { it.seriesId }.toSet()
             shows.map {
@@ -115,12 +115,14 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                     it.id, it.name, vm.posterUrl(it.cover), it.year, it.rating,
                     if (it.id in seriesWithResume) -1f else null,
                     favourite = "s:${it.id}" in favs,
-                    isNew = vm.isNewForFavourite(it),
+                    isNew = vm.isNewForFavourite(it) || isRecent(it.added),
                 )
             }
         }
     }
 
+    var quick by remember { mutableStateOf<Poster?>(null) }
+    var focusBack by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
     val targetFocus = remember { FocusRequester() }
     val targetIndex = posters.indexOfFirst { it.id == vm.vodLastFocused[kind] }.coerceAtLeast(0)
@@ -247,11 +249,8 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                         if (kind == VodKind.Films) films.getOrNull(i)?.let { vm.openFilm(it) }
                                         else shows.getOrNull(i)?.let { vm.openSeries(it) }
                                     },
-                                    // FB4: hold OK to add or remove a favourite.
-                                    onLongClick = {
-                                        val key = (if (kind == VodKind.Films) "m:" else "s:") + p.id
-                                        vm.toggleVodFavourite(key, p.name)
-                                    },
+                                    // v0.5.4: hold OK for a quick menu (favourite, watched, details).
+                                    onLongClick = { vm.vodLastFocused[kind] = p.id; quick = p },
                                     modifier = Modifier
                                         .then(if (i == targetIndex) Modifier.focusRequester(targetFocus) else Modifier)
                                         .onFocusChanged { if (it.isFocused) vm.vodLastFocused[kind] = p.id },
@@ -263,7 +262,56 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
             }
         }
 
-        KeyHints("OK" to "Open", "Hold OK" to "Favourite", "Left" to "Categories", "Back" to "Live TV")
+        KeyHints("OK" to "Open", "Hold OK" to "More options", "Left" to "Categories", "Back" to "Live TV")
+    }
+
+    quick?.let { p ->
+        val isFilm = kind == VodKind.Films
+        val key = (if (isFilm) "m:" else "s:") + p.id
+        val film = if (isFilm) films.firstOrNull { it.id == p.id } else null
+        val show = if (!isFilm) shows.firstOrNull { it.id == p.id } else null
+        val qFocus = remember { FocusRequester() }
+        fun close() {
+            quick = null
+            focusBack++
+        }
+        BackHandler { close() }
+        Box(Modifier.fillMaxSize().background(Color(0xB3070B16)), contentAlignment = Alignment.Center) {
+            Column(Modifier.background(TT.Card, RoundedCornerShape(14.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(p.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ActionButton("Details", true, {
+                    quick = null
+                    film?.let { vm.openFilm(it) } ?: show?.let { vm.openSeries(it) }
+                }, Modifier.focusRequester(qFocus))
+                if (film != null) {
+                    val r = resume.firstOrNull { it.key == key }
+                    ActionButton(if (r != null) "▶  Resume" else "▶  Play", false, { quick = null; vm.playFilm(film, fromStart = r == null) })
+                }
+                ActionButton(if (p.favourite) "★  Remove from favourites" else "☆  Add to favourites", false, {
+                    vm.toggleVodFavourite(key, p.name)
+                    close()
+                })
+                if (film != null) {
+                    ActionButton(if (p.watched) "Mark as not watched" else "✓  Mark as watched", false, {
+                        vm.setWatched(listOf(key), !p.watched, p.name)
+                        close()
+                    })
+                }
+            }
+        }
+        LaunchedEffect(p.id) {
+            delay(50)
+            runCatching { qFocus.requestFocus() }
+        }
+    }
+
+    // Back from the quick menu: focus returns to the poster.
+    LaunchedEffect(focusBack) {
+        if (focusBack == 0) return@LaunchedEffect
+        delay(50)
+        val idx = posters.indexOfFirst { it.id == vm.vodLastFocused[kind] }
+        if (idx >= 0) runCatching { gridState.scrollToItem(idx) }
+        runCatching { targetFocus.requestFocus() }
     }
 
     // On opening (and coming back from a film or series): focus the grid, on the last item opened.
@@ -656,3 +704,7 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
         }
     }
 }
+
+/** Added (or, for series, updated) in the last 7 days: shows a NEW badge (v0.5.4). */
+private fun isRecent(addedEpochSeconds: Long): Boolean =
+    addedEpochSeconds > 0 && System.currentTimeMillis() / 1000 - addedEpochSeconds < 7L * 24 * 60 * 60

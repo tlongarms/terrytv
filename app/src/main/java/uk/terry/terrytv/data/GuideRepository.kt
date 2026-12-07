@@ -118,19 +118,32 @@ class GuideRepository(
                         var title = ""
                         var desc: String? = null
                         var icon: String? = null
+                        var subtitle: String? = null
+                        var episode: String? = null
                         while (!(p.next() == XmlPullParser.END_TAG && p.name == "programme")) {
                             if (p.eventType == XmlPullParser.START_TAG) {
                                 when (p.name) {
                                     "title" -> if (title.isEmpty()) title = p.nextText()
                                     "desc" -> if (desc == null) desc = p.nextText()
                                     "icon" -> if (icon == null) icon = p.getAttributeValue(null, "src")
+                                    "sub-title" -> if (subtitle == null) subtitle = p.nextText()
+                                    "episode-num" -> {
+                                        val system = p.getAttributeValue(null, "system")
+                                        val text = p.nextText().trim()
+                                        val parsed = if (system == "xmltv_ns") xmltvNs(text) else onscreen(text)
+                                        if (parsed != null && (episode == null || system == "onscreen")) episode = parsed
+                                    }
                                 }
                             }
                             if (p.eventType == XmlPullParser.END_DOCUMENT) break
                         }
                         if (streamId != null && start != null && stop != null && stop > now && start < horizon) {
                             out.getOrPut(streamId) { mutableListOf() } +=
-                                Programme(start, stop, title.trim(), desc?.trim()?.takeIf { it.isNotEmpty() }, icon)
+                                Programme(
+                                    start, stop, title.trim(), desc?.trim()?.takeIf { it.isNotEmpty() }, icon,
+                                    subtitle?.trim()?.takeIf { it.isNotEmpty() && !it.equals(title.trim(), ignoreCase = true) },
+                                    episode,
+                                )
                         }
                     }
                 }
@@ -170,3 +183,23 @@ fun GuideCache?.nowNext(streamId: Int, now: Long): Pair<Programme?, Programme?> 
 /** Programmes after the one on now, for the info panel. */
 fun GuideCache?.upcoming(streamId: Int, now: Long, count: Int): List<Programme> =
     this?.byChannel?.get(streamId)?.filter { it.start > now }?.take(count).orEmpty()
+
+/** xmltv_ns is "season.episode.part", counted from zero: "1.3." is S2 E4 (v0.5.4). */
+private fun xmltvNs(text: String): String? {
+    val parts = text.split('.')
+    val season = parts.getOrNull(0)?.substringBefore('/')?.trim()?.toIntOrNull()
+    val ep = parts.getOrNull(1)?.substringBefore('/')?.trim()?.toIntOrNull()
+    return when {
+        season != null && ep != null -> "S${season + 1} E${ep + 1}"
+        ep != null -> "E${ep + 1}"
+        else -> null
+    }
+}
+
+/** Onscreen numbers vary ("S02E04", "2x04", "Ep 4"); tidy the common ones, keep the rest as given. */
+private fun onscreen(text: String): String? {
+    if (text.isBlank()) return null
+    Regex("""[Ss](\d+)\s*[Ee](\d+)""").find(text)?.let { return "S${it.groupValues[1].toInt()} E${it.groupValues[2].toInt()}" }
+    Regex("""(\d+)x(\d+)""").find(text)?.let { return "S${it.groupValues[1].toInt()} E${it.groupValues[2].toInt()}" }
+    return text.take(20)
+}

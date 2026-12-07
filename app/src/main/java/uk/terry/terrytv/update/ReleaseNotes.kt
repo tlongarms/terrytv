@@ -6,6 +6,11 @@ package uk.terry.terrytv.update
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        12 to ("0.5.4" to listOf(
+            "The channel banner shows the episode and a short description of what's on",
+            "Hold OK on a film or series poster for Details, Play, Favourite and Mark as watched",
+            "Films and series added in the last week get a NEW badge",
+        )),
         11 to ("0.5.3" to listOf(
             "Continue watching on Home, next episode countdown, and Resume or Start over when you go back to an episode",
             "Mark films, episodes and whole seasons as watched, plus Sort and Unwatched only in Films and Series",

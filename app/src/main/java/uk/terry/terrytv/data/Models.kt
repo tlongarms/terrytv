@@ -70,6 +70,10 @@ data class Programme(
     val title: String,
     val desc: String? = null,
     val icon: String? = null,
+    /** Episode title, from the guide's sub-title (v0.5.4). */
+    val subtitle: String? = null,
+    /** "S2 E4" style episode number when the guide has one (v0.5.4). */
+    val episode: String? = null,
 )
 
 /** Guide kept on the device, keyed by Xtream stream id. */
