@@ -2,6 +2,7 @@
 # Build first in Android Studio: Build Variants "debug" (your TerryTV) and "familyPublish"
 # (family app with no login inside), each with Build APK(s). Then run:
 #   powershell -ExecutionPolicy Bypass -File tools\publish.ps1
+param([string]$Notes = '')   # optional one line for the update message, e.g. -Notes "Favourite series"
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'publish'
@@ -37,8 +38,8 @@ $json = [ordered]@{
   note = 'TerryTV update and server file. Replace with Manage versions so the link never changes.'
   server = $ids.server
   apps = [ordered]@{
-    'uk.terry.terrytv' = [ordered]@{ versionCode = $main.code; versionName = $main.name; apk = $ids.main }
-    'uk.terry.terrytv.family' = [ordered]@{ versionCode = $fam.code; versionName = $fam.name; apk = $ids.family }
+    'uk.terry.terrytv' = [ordered]@{ versionCode = $main.code; versionName = $main.name; apk = $ids.main; notes = $Notes }
+    'uk.terry.terrytv.family' = [ordered]@{ versionCode = $fam.code; versionName = $fam.name; apk = $ids.family; notes = $Notes }
   }
 }
 $json | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 (Join-Path $out 'terrytv.json')

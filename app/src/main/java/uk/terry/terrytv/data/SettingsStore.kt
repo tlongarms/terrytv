@@ -33,6 +33,8 @@ class SettingsStore(private val context: Context) {
         val reminders = stringPreferencesKey("reminders")
         val vodResume = stringPreferencesKey("vod_resume")
         val smoothPrefs = stringPreferencesKey("smooth_prefs")
+        val vodFavourites = stringPreferencesKey("vod_favourites")
+        val seenVersion = intPreferencesKey("seen_version")
     }
 
     /** Per channel key: the quality the user picked, for example "SD" (v0.3 merged duplicates). */
@@ -110,6 +112,27 @@ class SettingsStore(private val context: Context) {
             val line = if (seconds > 0) key + SEP_FIELD + seconds else null
             p[Keys.smoothPrefs] = (others + listOfNotNull(line)).joinToString(SEP_LINE)
         }
+    }
+
+    /** Favourite films and series (FB4): "m:<id>" or "s:<id>" to when it was last opened (epoch seconds). */
+    val vodFavourites: Flow<Map<String, Long>> = context.dataStore.data.map { p ->
+        split(p[Keys.vodFavourites]).mapNotNull { line ->
+            val parts = line.split(SEP_FIELD)
+            if (parts[0].isEmpty()) null else parts[0] to (parts.getOrNull(1)?.toLongOrNull() ?: 0L)
+        }.toMap()
+    }
+
+    suspend fun setVodFavourites(map: Map<String, Long>) {
+        context.dataStore.edit { p ->
+            p[Keys.vodFavourites] = map.entries.joinToString(SEP_LINE) { it.key + SEP_FIELD + it.value }
+        }
+    }
+
+    /** Last version whose "What's new" was shown (v0.5.1). */
+    val seenVersion: Flow<Int> = context.dataStore.data.map { it[Keys.seenVersion] ?: 0 }
+
+    suspend fun setSeenVersion(code: Int) {
+        context.dataStore.edit { it[Keys.seenVersion] = code }
     }
 
     /** Resume points for films and episodes, newest first (v0.4). */

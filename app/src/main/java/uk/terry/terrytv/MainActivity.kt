@@ -6,7 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -62,6 +67,9 @@ fun TerryTvApp(vm: AppViewModel) {
     val updateStatus by vm.updateStatus.collectAsState()
     // The update offer shows on Home and Settings only, never over something being watched (v0.5).
     val showUpdate = update != null && (screen == Screen.Home || screen == Screen.Settings)
+    // What's new after an update (v0.5.1): once, on Home, until OK or Back.
+    val whatsNew by vm.whatsNew.collectAsState()
+    val showWhatsNew = whatsNew != null && screen == Screen.Home && !showUpdate
 
     // Number entry (spec P3): digits anywhere except Settings, commit after 2 s or on OK.
     var digits by remember { mutableStateOf("") }
@@ -93,6 +101,14 @@ fun TerryTvApp(vm: AppViewModel) {
             .fillMaxSize()
             .background(TT.Bg)
             .onPreviewKeyEvent { ev ->
+                if (showWhatsNew) {
+                    if (ev.type == KeyEventType.KeyDown) {
+                        when (ev.nativeKeyEvent.keyCode) {
+                            AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_BACK -> vm.dismissWhatsNew()
+                        }
+                    }
+                    return@onPreviewKeyEvent true // the panel holds the remote until it is closed
+                }
                 if (showUpdate && ev.type == KeyEventType.KeyDown) {
                     when (ev.nativeKeyEvent.keyCode) {
                         AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> { vm.installUpdate(); return@onPreviewKeyEvent true }
@@ -159,10 +175,39 @@ fun TerryTvApp(vm: AppViewModel) {
             )
         }
 
+        if (showWhatsNew) {
+            Box(Modifier.fillMaxSize().background(Color(0xB3070B16)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier
+                        .widthIn(max = 620.dp)
+                        .background(TT.Card, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 32.dp, vertical = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    whatsNew.orEmpty().forEachIndexed { i, (version, lines) ->
+                        Text(
+                            if (i == 0) "TerryTV has been updated to $version" else "Also in $version",
+                            fontSize = if (i == 0) 22.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (i == 0) TT.Text else TT.Soft,
+                        )
+                        if (i == 0) Text("What's new", fontSize = 13.sp, color = TT.Accent, fontWeight = FontWeight.SemiBold)
+                        lines.forEach { line ->
+                            Row {
+                                Text("•  ", fontSize = 14.sp, color = TT.Accent)
+                                Text(line, fontSize = 14.sp, color = TT.Text, lineHeight = 20.sp)
+                            }
+                        }
+                    }
+                    Text("OK  Got it", fontSize = 13.sp, color = TT.Muted, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+
         if (showUpdate) {
             update?.let { u ->
                 Text(
-                    "TerryTV ${u.versionName} is available     OK  Install     Back  Later",
+                    "TerryTV ${u.versionName} is available" + (u.notes?.let { ": $it" } ?: "") + "     OK  Install     Back  Later",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = TT.Text,

@@ -42,6 +42,7 @@ import uk.terry.terrytv.data.VodItem
 import uk.terry.terrytv.data.VodRepository
 import uk.terry.terrytv.update.UpdateInfo
 import uk.terry.terrytv.update.Updater
+import uk.terry.terrytv.update.ReleaseNotes
 import uk.terry.terrytv.data.episodeKey
 import uk.terry.terrytv.data.movieKey
 
@@ -53,6 +54,7 @@ enum class VodKind { Films, Series }
 const val VOD_SEARCH = "__search"
 const val VOD_CONTINUE = "__continue"
 const val VOD_NEW = "__new"
+const val VOD_FAVS = "__favs"
 
 /** The film or series open on the details screen. */
 sealed interface VodTarget {
@@ -215,6 +217,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Item to put focus back on when returning to a grid. */
     val vodLastFocused = mutableMapOf<VodKind, Int>()
 
+    /** Favourite films and series, key to last opened (FB4). */
+    val vodFavourites: StateFlow<Map<String, Long>> = settings.vodFavourites
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val _whatsNew = MutableStateFlow<List<Pair<String, List<String>>>?>(null)
+    val whatsNew: StateFlow<List<Pair<String, List<String>>>?> = _whatsNew.asStateFlow()
+    fun dismissWhatsNew() { _whatsNew.value = null }
+
     private val _vodTarget = MutableStateFlow<VodTarget?>(null)
     val vodTarget: StateFlow<VodTarget?> = _vodTarget.asStateFlow()
     private val _movieDetail = MutableStateFlow<MovieDetail?>(null)
@@ -239,6 +249,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _config.value = cfg
             // A family copy's built-in login is saved on first start, so later updates (which carry no login) keep it.
             if (cfg != null && cfg.isComplete) settings.saveConfig(cfg)
+            // What's new after an update (v0.5.1); a brand new install has nothing to compare, so stays quiet.
+            val current = runCatching { updater.installedVersionCode() }.getOrDefault(0)
+            val seen = settings.seenVersion.first()
+            if (current > seen) {
+                if (cfg != null) {
+                    val notes = ReleaseNotes.since(seen, current)
+                    if (notes.isNotEmpty()) _whatsNew.value = notes
+                }
+                settings.setSeenVersion(current)
+            }
             if (cfg == null) {
                 _screen.value = Screen.Settings
             } else {
@@ -574,6 +594,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cont = continueCount(kind, data, resume)
         return buildList {
             add(CategoryRow(VOD_SEARCH, "Search", 0))
+            val favPrefix = if (kind == VodKind.Films) "m:" else "s:"
+            val favCount = vodFavourites.value.keys.count { it.startsWith(favPrefix) }
+            if (favCount > 0) add(CategoryRow(VOD_FAVS, "Favourites", favCount))
             if (cont > 0) add(CategoryRow(VOD_CONTINUE, "Continue watching", cont))
             add(CategoryRow(VOD_NEW, "Recently added", minOf(NEW_COUNT, counts.values.sum())))
             cats.forEach { c -> counts[c.id]?.let { add(CategoryRow(c.id, prettyCategory(c.name), it)) } }
@@ -598,6 +621,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return when (cat) {
             VOD_SEARCH -> searchIn(data.movies, query) { it.name }
             VOD_CONTINUE -> continueFilms(data, resume)
+            VOD_FAVS -> data.movies.filter { "m:${it.id}" in vodFavourites.value }.sortedBy { it.name.lowercase() }
             VOD_NEW, null -> data.movies.sortedByDescending { it.added }.take(NEW_COUNT)
             else -> data.movies.filter { it.categoryId == cat }
         }
@@ -608,6 +632,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return when (cat) {
             VOD_SEARCH -> searchIn(data.series, query) { it.name }
             VOD_CONTINUE -> continueSeries(data, resume)
+            // Favourite series with new episodes first, then by name.
+            VOD_FAVS -> data.series.filter { "s:${it.id}" in vodFavourites.value }
+                .sortedWith(compareByDescending<SeriesItem> { isNewForFavourite(it) }.thenBy { it.name.lowercase() })
             VOD_NEW, null -> data.series.sortedByDescending { it.added }.take(NEW_COUNT)
             else -> data.series.filter { it.categoryId == cat }
         }
@@ -631,6 +658,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return all.firstOrNull { episodeKey(it.id) == last.key } ?: all.firstOrNull()
     }
 
+    fun isVodFavourite(key: String): Boolean = key in vodFavourites.value
+
+    /** A favourite series whose list entry changed after it was last opened (servers update it when episodes are added). */
+    fun isNewForFavourite(item: SeriesItem): Boolean {
+        val seen = vodFavourites.value["s:${item.id}"] ?: return false
+        return seen > 0 && item.added > seen
+    }
+
+    fun toggleVodFavourite(key: String, name: String) {
+        val now = System.currentTimeMillis() / 1000
+        val map = vodFavourites.value
+        val next = if (key in map) map - key else map + (key to now)
+        viewModelScope.launch { settings.setVodFavourites(next) }
+        showToast(if (key in map) "Removed $name from favourites" else "Added $name to favourites")
+    }
+
+    private fun markFavouriteSeen(key: String) {
+        val map = vodFavourites.value
+        if (key !in map) return
+        viewModelScope.launch { settings.setVodFavourites(map + (key to System.currentTimeMillis() / 1000)) }
+    }
+
     fun openFilm(item: VodItem) {
         _vodTarget.value = VodTarget.Film(item)
         _movieDetail.value = null
@@ -645,6 +694,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openSeries(item: SeriesItem) {
         val sameShow = (_vodTarget.value as? VodTarget.Show)?.item?.id == item.id
         _vodTarget.value = VodTarget.Show(item)
+        markFavouriteSeen("s:${item.id}")
         if (!sameShow) _seriesDetail.value = null
         _detailError.value = null
         _screen.value = Screen.VodDetail

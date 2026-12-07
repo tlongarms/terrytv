@@ -70,6 +70,8 @@ private data class Poster(
     val year: String?,
     val rating: String?,
     val progress: Float?,
+    val favourite: Boolean = false,
+    val isNew: Boolean = false,
 )
 
 /** Films or Series: category rail on the left, poster grid on the right (v0.4). */
@@ -80,26 +82,34 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
     val resume by vm.resumePoints.collectAsState()
     val selectedMap by vm.vodCategory.collectAsState()
     val queryMap by vm.vodQuery.collectAsState()
+    val favs by vm.vodFavourites.collectAsState()
 
-    val rail = remember(kind, data, resume) { vm.vodRail(kind, data, resume) }
+    val rail = remember(kind, data, resume, favs) { vm.vodRail(kind, data, resume) }
     val selected = selectedMap[kind]?.takeIf { s -> rail.any { it.id == s } }
         ?: rail.firstOrNull { it.id == VOD_CONTINUE }?.id
         ?: VOD_NEW
     val query = queryMap[kind].orEmpty()
 
-    val films = remember(kind, data, resume, selected, query) {
+    val films = remember(kind, data, resume, selected, query, favs) {
         if (kind == VodKind.Films) vm.filmsFor(selected, data, resume, query) else emptyList()
     }
-    val shows = remember(kind, data, resume, selected, query) {
+    val shows = remember(kind, data, resume, selected, query, favs) {
         if (kind == VodKind.Series) vm.seriesFor(selected, data, resume, query) else emptyList()
     }
-    val posters = remember(films, shows, resume) {
+    val posters = remember(films, shows, resume, favs) {
         val byKey = resume.associateBy { it.key }
         if (kind == VodKind.Films) {
-            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction) }
+            films.map { Poster(it.id, it.name, vm.posterUrl(it.poster), it.year, it.rating, byKey[movieKey(it.id)]?.fraction, favourite = "m:${it.id}" in favs) }
         } else {
             val seriesWithResume = resume.mapNotNull { it.seriesId }.toSet()
-            shows.map { Poster(it.id, it.name, vm.posterUrl(it.cover), it.year, it.rating, if (it.id in seriesWithResume) -1f else null) }
+            shows.map {
+                Poster(
+                    it.id, it.name, vm.posterUrl(it.cover), it.year, it.rating,
+                    if (it.id in seriesWithResume) -1f else null,
+                    favourite = "s:${it.id}" in favs,
+                    isNew = vm.isNewForFavourite(it),
+                )
+            }
         }
     }
 
@@ -138,6 +148,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                 val icon = when (cat.id) {
                                     VOD_SEARCH -> "⌕ "
                                     VOD_CONTINUE -> "▶ "
+                                    VOD_FAVS -> "★ "
                                     else -> ""
                                 }
                                 Text(
@@ -200,6 +211,11 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
                                         if (kind == VodKind.Films) films.getOrNull(i)?.let { vm.openFilm(it) }
                                         else shows.getOrNull(i)?.let { vm.openSeries(it) }
                                     },
+                                    // FB4: hold OK to add or remove a favourite.
+                                    onLongClick = {
+                                        val key = (if (kind == VodKind.Films) "m:" else "s:") + p.id
+                                        vm.toggleVodFavourite(key, p.name)
+                                    },
                                     modifier = Modifier
                                         .then(if (i == targetIndex) Modifier.focusRequester(targetFocus) else Modifier)
                                         .onFocusChanged { if (it.isFocused) vm.vodLastFocused[kind] = p.id },
@@ -211,7 +227,7 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
             }
         }
 
-        KeyHints("OK" to "Open", "Left" to "Categories", "Back" to "Live TV")
+        KeyHints("OK" to "Open", "Hold OK" to "Favourite", "Left" to "Categories", "Back" to "Live TV")
     }
 
     // On opening (and coming back from a film or series): focus the grid, on the last item opened.
@@ -228,9 +244,10 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
 }
 
 @Composable
-private fun PosterTile(p: Poster, onClick: () -> Unit, modifier: Modifier) {
+private fun PosterTile(p: Poster, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
     TvTile(
         onClick = onClick,
+        onLongClick = onLongClick,
         radius = 8.dp,
         restColor = TT.Card,
         focusedColor = TT.CardFocus,
@@ -251,6 +268,25 @@ private fun PosterTile(p: Poster, onClick: () -> Unit, modifier: Modifier) {
                 )
                 if (p.image != null) {
                     AsyncImage(model = p.image, contentDescription = p.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                if (p.favourite) {
+                    Text(
+                        "★",
+                        color = Color(0xFFFFC940),
+                        fontSize = 14.sp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                            .background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+                    )
+                }
+                if (p.isNew) {
+                    Text(
+                        "NEW",
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
+                            .background(TT.Live, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
                 }
                 when {
                     p.progress != null && p.progress > 0f -> ProgressTrack(p.progress, TT.Accent, Modifier.fillMaxWidth().align(Alignment.BottomCenter))
@@ -365,6 +401,9 @@ private fun FilmDetail(vm: AppViewModel, item: VodItem) {
                     } else {
                         ActionButton("▶  Play", true, { vm.playFilm(item, fromStart = true) }, Modifier.focusRequester(firstFocus))
                     }
+                    val favs by vm.vodFavourites.collectAsState()
+                    val isFav = "m:${item.id}" in favs
+                    ActionButton(if (isFav) "★  Favourite" else "☆  Add to favourites", false, { vm.toggleVodFavourite("m:${item.id}", item.name) })
                 }
                 if (resume != null) ProgressTrack(resume.fraction, TT.Accent, Modifier.width(280.dp))
             }
@@ -403,12 +442,15 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                     val meta = listOfNotNull(show.year, show.rating?.let { "★ $it" }, d?.genre, if (seasons.isNotEmpty()) "${seasons.size} season${if (seasons.size == 1) "" else "s"}" else null)
                         .filter { it.isNotBlank() }
                     if (meta.isNotEmpty()) Text(meta.joinToString("   ·   "), color = TT.Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val favs by vm.vodFavourites.collectAsState()
+                    val isFav = "s:${show.id}" in favs
+                    ActionButton(if (isFav) "★  Favourite" else "☆  Add to favourites", false, { vm.toggleVodFavourite("s:${show.id}", show.name) })
                     Text(
                         focusedEp?.plot ?: d?.plot ?: show.plot ?: "",
                         color = Color(0xFFC6CEDD),
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
-                        maxLines = 5,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

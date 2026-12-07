@@ -28,6 +28,8 @@ data class UpdateInfo(
     val apkId: String,
     /** Current provider address, for family copies that talk to the provider directly. */
     val server: String?,
+    /** One line about what is new, shown in the update offer. */
+    val notes: String? = null,
 )
 
 /**
@@ -63,6 +65,7 @@ class Updater(private val context: Context) {
             versionName = str(app, "versionName").orEmpty(),
             apkId = str(app, "apk").orEmpty(),
             server = str(root, "server")?.trim()?.trimEnd('/')?.takeIf { it.startsWith("http") },
+            notes = str(app, "notes")?.takeIf { it.isNotBlank() },
         )
     }
 
