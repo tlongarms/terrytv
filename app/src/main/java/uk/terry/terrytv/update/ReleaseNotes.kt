@@ -6,7 +6,7 @@ package uk.terry.terrytv.update
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
-        14 to ("0.6.1" to listOf(
+        15 to ("0.6.2" to listOf(
             "Pause live TV with ⏯. Channels with catch-up can stay paused as long as you like",
             "⏪ restarts the programme you're watching, on channels with catch-up",
             "☰ → Catch up on this channel lists the last few days of programmes to watch",

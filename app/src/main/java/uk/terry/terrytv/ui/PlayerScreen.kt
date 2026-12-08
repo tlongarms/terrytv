@@ -477,8 +477,7 @@ fun PlayerScreen(vm: AppViewModel) {
             else Modifier.fillMaxSize(),
         )
 
-        // v0.6: the second picture, side by side or in a corner. A SurfaceView set as a media overlay
-        // draws above the main picture.
+        // v0.6: the second picture, side by side or in a corner.
         val sp = secondPlayer
         if (dual && sp != null) {
             val secondMod = if (layout == DualLayout.Side) Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.5f).aspectRatio(16f / 9f)
@@ -488,7 +487,9 @@ fun PlayerScreen(vm: AppViewModel) {
             // Attached once per player. Re-attaching on every redraw made the picture stutter.
             androidx.compose.runtime.key(sp) {
                 AndroidView(
-                    factory = { ctx -> android.view.SurfaceView(ctx).apply { setZOrderMediaOverlay(true); sp.setVideoSurfaceView(this) } },
+                    // v0.6.2: a TextureView is drawn like any other part of the screen, so it doesn't compete
+                    // with the main picture for the TV's video overlay (a SurfaceView on top did, and froze).
+                    factory = { ctx -> android.view.TextureView(ctx).also { sp.setVideoTextureView(it) } },
                     modifier = secondMod,
                 )
             }
