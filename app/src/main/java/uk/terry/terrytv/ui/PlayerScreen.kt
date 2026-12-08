@@ -615,8 +615,10 @@ fun PlayerScreen(vm: AppViewModel) {
                     add(TrackChoice(if (layout == DualLayout.Side && focusSecond) "Change the right-hand channel" else "Change the main channel", -4, null, 0, null, false, action = "change"))
                     add(TrackChoice("Close second channel", -4, null, 0, null, false, action = "close"))
                 } else buildList {
-                    add(TrackChoice("Watch two channels side by side", -4, null, 0, null, false, action = "side"))
-                    add(TrackChoice("Picture in picture (second channel in a corner)", -4, null, 0, null, false, action = "pip"))
+                    if (uk.terry.terrytv.BuildConfig.DUAL_VIEW) {
+                        add(TrackChoice("Watch two channels side by side", -4, null, 0, null, false, action = "side"))
+                        add(TrackChoice("Picture in picture (second channel in a corner)", -4, null, 0, null, false, action = "pip"))
+                    }
                     if (archiveDays > 0) {
                         add(TrackChoice("Restart this programme (⏪)", -4, null, 0, null, false, action = "restart"))
                         add(TrackChoice("Catch up on this channel ($archiveDays day${if (archiveDays == 1) "" else "s"})", -4, null, 0, null, false, action = "catchup"))

@@ -34,6 +34,8 @@ android {
         buildConfigField("String", "PRESET_USER", "\"\"")
         buildConfigField("String", "PRESET_PASS", "\"\"")
         buildConfigField("String", "PRESET_DEVICE", "\"\"")
+        // Two channels at once (side by side / corner): only in Terry's own build for now.
+        buildConfigField("boolean", "DUAL_VIEW", "false")
     }
 
     // One fixed TerryTV key for every build, so updates install over the top and keep settings (spec R8).
@@ -49,6 +51,7 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("terrytv")
+            buildConfigField("boolean", "DUAL_VIEW", "true")
         }
         release {
             isMinifyEnabled = false
@@ -57,6 +60,7 @@ android {
         // "family": same app, but the server and login from preset.properties are filled in on first start.
         create("family") {
             initWith(getByName("debug"))
+            buildConfigField("boolean", "DUAL_VIEW", "false")
             // Its own app id and name, so it installs alongside the normal TerryTV instead of replacing it.
             applicationIdSuffix = ".family"
             manifestPlaceholders["appLabel"] = presetProps.getProperty("label", "TerryTV Family")
@@ -71,6 +75,7 @@ android {
         // Installs over a family copy and keeps the login already saved on that TV.
         create("familyPublish") {
             initWith(getByName("debug"))
+            buildConfigField("boolean", "DUAL_VIEW", "false")
             matchingFallbacks += listOf("debug")
             signingConfig = signingConfigs.getByName("terrytv")
             applicationIdSuffix = ".family"

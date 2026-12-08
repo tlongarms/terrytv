@@ -1,17 +1,19 @@
 package uk.terry.terrytv.update
 
+import uk.terry.terrytv.BuildConfig
+
 /**
  * "What's new" shown once after an update (v0.5.1). Add an entry for every release, keyed by
  * versionCode, in plain words for the people watching. Keep each list to three or four lines.
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
-        15 to ("0.6.2" to listOf(
+        15 to ("0.6.2" to listOfNotNull(
             "Pause live TV with ⏯. Channels with catch-up can stay paused as long as you like",
             "⏪ restarts the programme you're watching, on channels with catch-up",
             "☰ → Catch up on this channel lists the last few days of programmes to watch",
-            "☰ → Watch two channels side by side, or put a second channel in the corner",
-            "With two channels, ⏯ switches layout, ◀ ▶ picks a side, and ☰ chooses which has sound",
+            "☰ → Watch two channels side by side, or put a second channel in the corner".takeIf { BuildConfig.DUAL_VIEW },
+            "With two channels, ⏯ switches layout, ◀ ▶ picks a side, and ☰ chooses which has sound".takeIf { BuildConfig.DUAL_VIEW },
             "Films and shows your broadband provider was blocking should now play",
         )),
         12 to ("0.5.4" to listOf(
