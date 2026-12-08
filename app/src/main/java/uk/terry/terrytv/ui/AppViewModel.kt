@@ -1298,5 +1298,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (dualLayout.value == DualLayout.Corner && dualSound.value == DualSound.Focus) dualSound.value = DualSound.Left
     }
 
-    fun secondStreamUrl(): String? = _second.value?.let { streamUrl(preferredVariant(it)) }
+    /** The second picture uses the lightest version from the same feed as your usual one: it is small, so HD is plenty. */
+    fun secondStreamUrl(): String? = _second.value?.let { s ->
+        val pref = preferredVariant(s)
+        val light = variantsOf(s).firstOrNull { v ->
+            val q = (v.quality ?: "").uppercase()
+            v.source == pref.source && "HD" in q && "FHD" !in q && "UHD" !in q
+        }
+        streamUrl(light ?: pref)
+    }
 }

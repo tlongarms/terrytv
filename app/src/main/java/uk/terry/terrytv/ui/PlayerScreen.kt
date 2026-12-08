@@ -122,7 +122,14 @@ fun PlayerScreen(vm: AppViewModel) {
     var pausedAt by remember { mutableStateOf<Long?>(null) }
     val archiveDays = remember(channel?.id) { vm.archiveDaysOf(channel) }
 
-    val secondPlayer = remember(second?.id) { second?.let { ExoPlayer.Builder(context).build().apply { playWhenReady = true } } }
+    // A small cushion and quiet reconnects, capped at 720p: the second picture never needs more.
+    val secondPlayer = remember(second?.id) {
+        second?.let {
+            SmoothPlayback.buildPlayer(context, 5).apply {
+                trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(1280, 720).build()
+            }
+        }
+    }
     DisposableEffect(secondPlayer) { onDispose { secondPlayer?.release() } }
     LaunchedEffect(secondPlayer) {
         val sp = secondPlayer ?: return@LaunchedEffect
@@ -459,11 +466,13 @@ fun PlayerScreen(vm: AppViewModel) {
             else Modifier.align(
                 when (cornerPos) { 1 -> Alignment.BottomEnd; 2 -> Alignment.BottomStart; 3 -> Alignment.TopStart; else -> Alignment.TopEnd },
             ).padding(24.dp).fillMaxWidth(0.3f).aspectRatio(16f / 9f)
-            AndroidView(
-                factory = { ctx -> android.view.SurfaceView(ctx).apply { setZOrderMediaOverlay(true) } },
-                update = { view -> sp.setVideoSurfaceView(view) },
-                modifier = secondMod,
-            )
+            // Attached once per player. Re-attaching on every redraw made the picture stutter.
+            androidx.compose.runtime.key(sp) {
+                AndroidView(
+                    factory = { ctx -> android.view.SurfaceView(ctx).apply { setZOrderMediaOverlay(true); sp.setVideoSurfaceView(this) } },
+                    modifier = secondMod,
+                )
+            }
             // Blue outline on the focused picture, and a speaker on whichever has sound.
             if (layout == DualLayout.Side) {
                 Box(
