@@ -167,11 +167,6 @@ fun PlayerScreen(vm: AppViewModel) {
         player.volume = mainVol
         secondPlayer?.volume = secVol
     }
-    // The silent second picture doesn't decode sound at all, leaving the box more room for video.
-    LaunchedEffect(secondPlayer, secVol > 0f) {
-        val sp = secondPlayer ?: return@LaunchedEffect
-        sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, secVol == 0f).build()
-    }
     // Freeze watchdog for the second picture: stuck loading for 10 s, or not moving, means start it again.
     LaunchedEffect(secondPlayer) {
         val sp = secondPlayer ?: return@LaunchedEffect
