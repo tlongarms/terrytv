@@ -54,7 +54,7 @@ object ReleaseNotes {
         )),
     )
 
-    /** Notes for every version after [seen] up to [current], newest first, at most two releases. */
+    /** Notes for every version after [seen] up to [current], newest first, at most three releases. */
     fun since(seen: Int, current: Int): List<Pair<String, List<String>>> =
-        byVersion.filterKeys { it in (seen + 1)..current }.toSortedMap(compareByDescending { it }).values.take(2)
+        byVersion.filterKeys { it in (seen + 1)..current }.toSortedMap(compareByDescending { it }).values.take(3)
 }
