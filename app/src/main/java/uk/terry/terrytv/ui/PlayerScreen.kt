@@ -125,7 +125,7 @@ fun PlayerScreen(vm: AppViewModel) {
     // A small cushion and quiet reconnects, capped at 720p: the second picture never needs more.
     val secondPlayer = remember(second?.id) {
         second?.let {
-            SmoothPlayback.buildPlayer(context, 5).apply {
+            SmoothPlayback.buildPlayer(context, 10).apply {
                 trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(1280, 720).build()
             }
         }
@@ -166,6 +166,30 @@ fun PlayerScreen(vm: AppViewModel) {
     SideEffect {
         player.volume = mainVol
         secondPlayer?.volume = secVol
+    }
+    // The silent second picture doesn't decode sound at all, leaving the box more room for video.
+    LaunchedEffect(secondPlayer, secVol > 0f) {
+        val sp = secondPlayer ?: return@LaunchedEffect
+        sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, secVol == 0f).build()
+    }
+    // Freeze watchdog for the second picture: stuck loading for 10 s, or not moving, means start it again.
+    LaunchedEffect(secondPlayer) {
+        val sp = secondPlayer ?: return@LaunchedEffect
+        var stuck = 0
+        var lastPos = -1L
+        while (true) {
+            delay(5_000)
+            val pos = sp.currentPosition
+            val frozen = sp.playbackState == Player.STATE_BUFFERING || (sp.playbackState == Player.STATE_READY && sp.isPlaying && pos == lastPos)
+            lastPos = pos
+            stuck = if (frozen) stuck + 1 else 0
+            if (stuck >= 2) {
+                stuck = 0
+                sp.seekToDefaultPosition()
+                sp.prepare()
+                sp.playWhenReady = true
+            }
+        }
     }
     var pausedFor by remember { mutableLongStateOf(0L) }
     LaunchedEffect(pausedAt) {
