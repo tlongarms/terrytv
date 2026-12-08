@@ -42,12 +42,10 @@ object SmoothPlayback {
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
-            val http = DefaultHttpDataSource.Factory()
-                .setConnectTimeoutMs(5_000)
-                .setReadTimeoutMs(5_000) // a stalled connection is noticed in 5 s, not 8
-                .setAllowCrossProtocolRedirects(true)
-                .setUserAgent("TerryTV/0.4")
+            val http = Net.media(5_000, 5_000) // a stalled connection is noticed in 5 s, not 8
             builder.setMediaSourceFactory(DefaultMediaSourceFactory(ReconnectingDataSource.Factory(http, (seconds * 1000L).coerceAtLeast(10_000L) + 10_000L)))
+        } else {
+            builder.setMediaSourceFactory(DefaultMediaSourceFactory(Net.media(8_000, 8_000)))
         }
         return builder.build().apply { playWhenReady = true }
     }

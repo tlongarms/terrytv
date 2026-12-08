@@ -12,6 +12,7 @@ object ReleaseNotes {
             "☰ → Catch up on this channel lists the last few days of programmes to watch",
             "☰ → Watch two channels side by side, or put a second channel in the corner",
             "With two channels, ⏯ switches layout, ◀ ▶ picks a side, and ☰ chooses which has sound",
+            "Films and shows your broadband provider was blocking should now play",
         )),
         12 to ("0.5.4" to listOf(
             "The channel banner shows the episode and a short description of what's on",

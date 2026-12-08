@@ -71,10 +71,8 @@ fun VodPlayerScreen(vm: AppViewModel) {
     // Providers send films and episodes through several redirects, and some hops switch between
     // http and https. The default player refuses that switch (ERROR_CODE_IO_BAD_HTTP_STATUS), so allow it.
     val player = remember {
-        val http = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+        // v0.6.2: secure name lookups, so broadband DNS blocks (EE and others) don't stop a title.
+        val http = uk.terry.terrytv.data.Net.media(15_000, 20_000)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
             .build()

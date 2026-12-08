@@ -23,10 +23,7 @@ import java.util.concurrent.TimeUnit
 
 /** Client for Dispatcharr's Xtream Codes output (player_api.php). */
 class XtreamApi(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build(),
+    private val client: OkHttpClient = Net.client(10, 60),
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

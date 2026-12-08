@@ -318,7 +318,9 @@ private fun ChannelCard(
 private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: Long, inFavourites: Boolean) {
     val context = LocalContext.current
     val preview = remember {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(uk.terry.terrytv.data.Net.media(8_000, 8_000)))
+            .build().apply {
             playWhenReady = true // with sound (v0.4.1); it starts after 1 s on a channel, so scrolling stays quiet
         }
     }
