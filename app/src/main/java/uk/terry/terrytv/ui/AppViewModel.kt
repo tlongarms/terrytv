@@ -981,6 +981,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sends one check-in to the private form. Fire and forget. */
+    private val reportedFailures = mutableSetOf<String>()
+
+    /**
+     * A film or episode wouldn't play: send what happened to the check-ins sheet (v0.6.3), once per
+     * title per session. Server names and the failure only; the login is removed.
+     */
+    fun reportPlayFailure(title: String, e: androidx.media3.common.PlaybackException) {
+        if (!reportedFailures.add(title)) return
+        val causes = generateSequence(e.cause) { it.cause }.take(4)
+            .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message ?: ""}".take(120) }
+        var text = "Play failed: $title | ${e.errorCodeName} | $causes | via ${uk.terry.terrytv.data.Net.trail()}"
+        _config.value?.let { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { text = text.replace(it, "***") } }
+        report(text.take(900))
+    }
+
     fun report(event: String) {
         viewModelScope.launch {
             val name = settings.deviceName.first().ifBlank { checkIn.defaultName() }

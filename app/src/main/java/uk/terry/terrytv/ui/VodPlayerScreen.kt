@@ -118,6 +118,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                vm.reportPlayFailure(listOfNotNull(play?.title, play?.subtitle).joinToString(" - ").ifBlank { "?" }, e)
                 error = friendlyError(e, live = false)
                 overlayToken++
             }
@@ -144,6 +145,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
             else -> tb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(txt)
         }
         player.trackSelectionParameters = tb.build()
+        uk.terry.terrytv.data.Net.clearTrail()
         player.setMediaItem(MediaItem.fromUri(p.url), p.startAtMs)
         player.prepare()
         player.playWhenReady = true

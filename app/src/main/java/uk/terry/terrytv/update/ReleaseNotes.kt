@@ -8,6 +8,9 @@ import uk.terry.terrytv.BuildConfig
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        16 to ("0.6.3" to listOf(
+            "If a film or episode won't play, TerryTV tells Terry what went wrong so he can fix it",
+        )),
         15 to ("0.6.2" to listOfNotNull(
             "Pause live TV with ⏯. Channels with catch-up can stay paused as long as you like",
             "⏪ restarts the programme you're watching, on channels with catch-up",

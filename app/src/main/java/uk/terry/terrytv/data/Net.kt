@@ -56,9 +56,37 @@ object Net {
         }
     }
 
+    // ---- What happened on the way (v0.6.3), for "Play failed" check-ins ----
+
+    private val hops = java.util.concurrent.ConcurrentLinkedDeque<String>()
+
+    private fun note(s: String) {
+        hops.addLast(s)
+        while (hops.size > 8) hops.pollFirst()
+    }
+
+    /** The last few servers contacted and how each answered, oldest first. Host names only, no paths. */
+    fun trail(): String = hops.joinToString(" > ")
+
+    fun clearTrail() = hops.clear()
+
+    private val recorder = okhttp3.Interceptor { chain ->
+        val req = chain.request()
+        val where = "${req.url.scheme}://${req.url.host}" + (chain.connection()?.route()?.socketAddress?.address?.hostAddress?.let { " ($it)" } ?: "")
+        try {
+            val resp = chain.proceed(req)
+            note("$where ${resp.code}")
+            resp
+        } catch (e: java.io.IOException) {
+            note("$where ${e.javaClass.simpleName}")
+            throw e
+        }
+    }
+
     /** A client for API calls and downloads that uses the lookup above. */
     fun client(connectSecs: Long = 10, readSecs: Long = 60): OkHttpClient = OkHttpClient.Builder()
         .dns(dns)
+        .addNetworkInterceptor(recorder)
         .connectTimeout(connectSecs, TimeUnit.SECONDS)
         .readTimeout(readSecs, TimeUnit.SECONDS)
         .followRedirects(true)
