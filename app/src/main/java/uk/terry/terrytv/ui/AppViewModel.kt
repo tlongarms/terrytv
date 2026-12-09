@@ -982,18 +982,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Sends one check-in to the private form. Fire and forget. */
     private val reportedFailures = mutableSetOf<String>()
+    private val issueLog = uk.terry.terrytv.update.IssueLog()
 
     /**
-     * A film or episode wouldn't play: send what happened to the check-ins sheet (v0.6.3), once per
+     * A film or episode wouldn't play: send what happened to the Issue Log sheet (v0.6.3), once per
      * title per session. Server names and the failure only; the login is removed.
      */
     fun reportPlayFailure(title: String, e: androidx.media3.common.PlaybackException) {
         if (!reportedFailures.add(title)) return
         val causes = generateSequence(e.cause) { it.cause }.take(4)
-            .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message ?: ""}".take(120) }
-        var text = "Play failed: $title | ${e.errorCodeName} | $causes | via ${uk.terry.terrytv.data.Net.trail()}"
-        _config.value?.let { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { text = text.replace(it, "***") } }
-        report(text.take(900))
+            .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message ?: ""}".take(150) }
+        fun clean(t: String): String {
+            var out = t
+            _config.value?.let { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { out = out.replace(it, "***") } }
+            return out
+        }
+        val error = clean("${e.errorCodeName}${if (causes.isNotBlank()) " | $causes" else ""}").take(900)
+        val servers = clean(uk.terry.terrytv.data.Net.trail()).take(900)
+        viewModelScope.launch {
+            val name = settings.deviceName.first().ifBlank { checkIn.defaultName() }
+            issueLog.send(name, "${getApplication<Application>().packageName.substringAfterLast('.')} $versionName", clean(title), error, servers)
+        }
     }
 
     fun report(event: String) {
