@@ -83,10 +83,32 @@ object Net {
         }
     }
 
+    /**
+     * Connections that fail before any answer (refused, timed out, secure handshake cut) never reach
+     * the recorder, so note them here with the server's name, port and address (v0.6.4).
+     */
+    private val failures = okhttp3.EventListener.Factory {
+        object : okhttp3.EventListener() {
+            @Volatile var host: String? = null
+            override fun dnsStart(call: okhttp3.Call, domainName: String) { host = domainName }
+            override fun connectFailed(
+                call: okhttp3.Call,
+                inetSocketAddress: java.net.InetSocketAddress,
+                proxy: java.net.Proxy,
+                protocol: okhttp3.Protocol?,
+                ioe: java.io.IOException,
+            ) {
+                val name = host ?: inetSocketAddress.hostString
+                note("$name:${inetSocketAddress.port} (${inetSocketAddress.address?.hostAddress}) FAILED ${ioe.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** A client for API calls and downloads that uses the lookup above. */
     fun client(connectSecs: Long = 10, readSecs: Long = 60): OkHttpClient = OkHttpClient.Builder()
         .dns(dns)
         .addNetworkInterceptor(recorder)
+        .eventListenerFactory(failures)
         .connectTimeout(connectSecs, TimeUnit.SECONDS)
         .readTimeout(readSecs, TimeUnit.SECONDS)
         .followRedirects(true)

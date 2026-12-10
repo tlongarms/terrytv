@@ -8,6 +8,9 @@ import uk.terry.terrytv.BuildConfig
  */
 object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        17 to ("0.6.4" to listOf(
+            "Clearer messages when a video is in a format this Fire TV can't play, or when your broadband provider is blocking it",
+        )),
         16 to ("0.6.3" to listOf(
             "If a film or episode won't play, TerryTV lets Terry know what went wrong so he can fix it",
         )),

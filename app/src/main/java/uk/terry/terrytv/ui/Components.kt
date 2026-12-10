@@ -327,6 +327,14 @@ fun StopWhenInBackground(player: androidx.media3.common.Player, live: Boolean) {
 
 /** Plain words for a playback problem instead of an error code (v0.5.3). */
 fun friendlyError(e: androidx.media3.common.PlaybackException, live: Boolean): String {
+    // v0.6.4: a secure connection cut part-way is almost always the broadband provider blocking the
+    // site (EE, Sky, BT, Virgin do this). Tell them what fixes it.
+    val causes = generateSequence(e.cause) { it.cause }.toList()
+    val blocked = causes.any {
+        it is javax.net.ssl.SSLException ||
+            (it is java.net.SocketException && (it.message ?: "").contains("reset", ignoreCase = true))
+    }
+    if (blocked) return "Your broadband provider seems to be blocking this one. A VPN app on this Fire TV usually fixes it."
     return when (e.errorCode) {
         androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
@@ -340,7 +348,10 @@ fun friendlyError(e: androidx.media3.common.PlaybackException, live: Boolean): S
         androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
             "The stream arrived damaged. Try again, or another quality with ☰."
-        in 4000..4999 -> "This TV can't play this video format."
+        in 4000..4999 ->
+            if (causes.any { (it.message ?: "").contains("hevc", ignoreCase = true) })
+                "This Fire TV can't play this video: it's a 4K / HEVC format it doesn't support. A 4K Fire TV would play it."
+            else "This Fire TV can't play this video format. A newer or 4K Fire TV may play it."
         in 5000..5999 -> "This TV can't play this sound format. Try another audio track with ☰."
         else -> if (live) "The channel stopped. Press OK to try again or pick another channel." else "Playback stopped unexpectedly. Press Back and try again."
     }
