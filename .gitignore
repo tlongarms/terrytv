@@ -16,3 +16,5 @@ tools/drive-ids.properties
 tools/channels.txt
 install-bedroom.bat
 install-bedroom.log
+tools/dvr-api.json
+tools/recordings.json
