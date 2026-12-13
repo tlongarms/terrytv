@@ -81,7 +81,8 @@ fun HomeScreen(vm: AppViewModel) {
     // v0.7: Recordings (Dispatcharr's DVR) as another entry, in Terry's build once connected.
     val dvrKey by vm.dvrKey.collectAsState()
     val recordings by vm.recordings.collectAsState()
-    val showRecRail = vm.dvrAvailable && dvrKey.isNotBlank()
+    // Recordings moved to their own tab in the top bar (v0.7); the Home entry stays off.
+    val showRecRail = false && dvrKey.isNotBlank()
     var showRecordings by remember { mutableStateOf(false) }
     var recAction by remember { mutableStateOf<uk.terry.terrytv.data.DvrRecording?>(null) }
     // v0.7: find a live channel by name.
@@ -527,7 +528,7 @@ private const val CAT_SEARCH_HOME = "__search_home"
 
 /** A recording in Dispatcharr's DVR (v0.7): status, channel and time; OK plays, hold OK stops or deletes. */
 @Composable
-private fun RecordingCard(vm: AppViewModel, r: uk.terry.terrytv.data.DvrRecording, onClick: () -> Unit, onLongClick: () -> Unit) {
+internal fun RecordingCard(vm: AppViewModel, r: uk.terry.terrytv.data.DvrRecording, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val day = remember(r.start) { java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.UK).format(java.util.Date(r.start)) }
     val (badge, badgeColor) = when {
         r.isRecording -> "● Recording" to TT.Live
@@ -535,7 +536,7 @@ private fun RecordingCard(vm: AppViewModel, r: uk.terry.terrytv.data.DvrRecordin
         r.failed -> "Incomplete" to TT.Dim
         else -> "Recorded" to TT.Accent
     }
-    TvTile(onClick = onClick, onLongClick = onLongClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = Modifier.fillMaxWidth()) {
+    TvTile(onClick = onClick, onLongClick = onLongClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp, 54.dp).clip(RoundedCornerShape(4.dp)).background(TT.Raised), contentAlignment = Alignment.Center) {
                 if (r.poster != null) AsyncImage(model = r.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

@@ -253,7 +253,7 @@ fun QualityBadge(quality: String?, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Tab { Channels, Guide, Films, Series, Favourites, Settings }
+enum class Tab { Channels, Guide, Films, Series, Recordings, Favourites, Settings }
 
 /** Shared top bar: logo, pill tabs, refresh status and clock (v0.3). */
 @Composable
@@ -270,7 +270,7 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
         Logo()
         androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp))
         // Films and Series only appear when the server has them (v0.4), so Dispatcharr setups look as before.
-        Tab.entries.filter { (it != Tab.Films || hasFilms) && (it != Tab.Series || hasSeries) }.forEach { tab ->
+        Tab.entries.filter { (it != Tab.Films || hasFilms) && (it != Tab.Series || hasSeries) && (it != Tab.Recordings || vm.dvrAvailable) }.forEach { tab ->
             val isActive = tab == active
             TvTile(
                 onClick = {
@@ -279,6 +279,7 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
                         Tab.Guide -> vm.openGuide()
                         Tab.Films -> vm.openVod(VodKind.Films)
                         Tab.Series -> vm.openVod(VodKind.Series)
+                        Tab.Recordings -> vm.openRecordings()
                         Tab.Favourites -> vm.openFavourites()
                         Tab.Settings -> vm.openSettings()
                     }

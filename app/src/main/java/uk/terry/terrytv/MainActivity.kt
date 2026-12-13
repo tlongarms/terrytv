@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import uk.terry.terrytv.ui.AppViewModel
 import uk.terry.terrytv.ui.GuideScreen
 import uk.terry.terrytv.ui.HomeScreen
+import uk.terry.terrytv.ui.RecordingsScreen
 import uk.terry.terrytv.ui.hhmm
 import uk.terry.terrytv.ui.Mono
 import uk.terry.terrytv.ui.PlayerScreen
@@ -186,6 +187,7 @@ fun TerryTvApp(vm: AppViewModel) {
             Screen.Series -> VodScreen(vm, VodKind.Series)
             Screen.VodDetail -> VodDetailScreen(vm)
             Screen.VodPlayer -> VodPlayerScreen(vm)
+            Screen.Recordings -> RecordingsScreen(vm)
         }
 
         toast?.let { msg ->

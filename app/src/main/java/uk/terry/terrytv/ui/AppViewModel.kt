@@ -49,7 +49,7 @@ import uk.terry.terrytv.update.CheckIn
 import uk.terry.terrytv.data.episodeKey
 import uk.terry.terrytv.data.movieKey
 
-enum class Screen { Loading, Settings, Home, Guide, Player, Films, Series, VodDetail, VodPlayer }
+enum class Screen { Loading, Settings, Home, Guide, Player, Films, Series, VodDetail, VodPlayer, Recordings }
 
 /** Which VOD list a screen shows (v0.4). */
 enum class VodKind { Films, Series }
@@ -626,6 +626,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSettings() {
         _screen.value = Screen.Settings
+    }
+
+    /** The Recordings tab (v0.7). */
+    fun openRecordings() {
+        _screen.value = Screen.Recordings
+        refreshRecordings()
     }
 
     fun refreshNow() {

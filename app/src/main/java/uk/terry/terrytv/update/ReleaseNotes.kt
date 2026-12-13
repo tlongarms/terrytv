@@ -12,7 +12,7 @@ object ReleaseNotes {
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
         18 to ("0.7.0" to listOfNotNull(
             "Recordings: press ☰ on a programme in the guide to record it, or every episode".takeIf { !FAMILY },
-            "Recordings on Home: watch them, even while they're still recording; hold OK to stop or delete".takeIf { !FAMILY },
+            "A Recordings tab in the top bar: watch them, even while still recording; hold OK to stop or delete".takeIf { !FAMILY },
             "Dispatcharr does the recording, so several can run at once with the TV off".takeIf { !FAMILY },
             "Typing boxes in Settings and search no longer trap the remote: press OK to type, Done to finish",
             "Search on Home: type part of a channel's name or number to find it",
