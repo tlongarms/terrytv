@@ -13,3 +13,6 @@ preset.properties
 # Release files and Drive ids (v0.5)
 publish/
 tools/drive-ids.properties
+tools/channels.txt
+install-bedroom.bat
+install-bedroom.log
