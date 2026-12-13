@@ -14,6 +14,7 @@ object ReleaseNotes {
             "Recordings: press ☰ on a programme in the guide to record it, or every episode".takeIf { !FAMILY },
             "Recordings on Home: watch them, even while they're still recording; hold OK to stop or delete".takeIf { !FAMILY },
             "Dispatcharr does the recording, so several can run at once with the TV off".takeIf { !FAMILY },
+            "Typing boxes in Settings and search no longer trap the remote: press OK to type, Done to finish",
             "The guide's ☰ button now offers reminders and watching, as well as Home".takeIf { FAMILY },
         )),
         17 to ("0.6.4" to listOf(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -429,6 +430,99 @@ fun StillWatching(vm: AppViewModel, onPause: () -> Unit, onResume: () -> Unit, i
         LaunchedEffect(Unit) {
             delay(50)
             runCatching { okFocus.requestFocus() }
+        }
+    }
+}
+
+/**
+ * A text field that behaves on a TV remote (v0.7.1). On the screen it is a single tile like any
+ * other, so Up / Down / Left / Right move between settings normally and never get caught inside
+ * the text. OK opens it for typing, with the keyboard; Done or Back closes it again.
+ */
+@Composable
+fun TvTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    password: Boolean = false,
+    keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+    placeholder: String? = null,
+) {
+    var editing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var refocus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val tileFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val shown = when {
+        value.isEmpty() -> placeholder ?: "Press OK to type"
+        password -> "•".repeat(value.length.coerceAtMost(16))
+        else -> value
+    }
+    TvTile(
+        onClick = { editing = true },
+        radius = 8.dp,
+        restColor = TT.Card,
+        focusedColor = TT.CardFocus,
+        modifier = modifier.focusRequester(tileFocus),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, color = TT.Muted, fontSize = 11.sp)
+            Text(
+                shown,
+                color = if (value.isEmpty()) TT.Dim else TT.Text,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (editing) {
+        val fieldFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        // Keep the caret at the end of what is already there.
+        var tf by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length)))
+        }
+        fun close() {
+            editing = false
+            refocus = true
+            keyboard?.hide()
+        }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { close() }) {
+            Column(
+                Modifier.width(560.dp).background(TT.Overlay, RoundedCornerShape(12.dp)).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                androidx.compose.material3.OutlinedTextField(
+                    value = tf,
+                    onValueChange = { tf = it; onValueChange(it.text) },
+                    singleLine = true,
+                    visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    else androidx.compose.ui.text.input.VisualTransformation.None,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboardType, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { close() }),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TT.Text, unfocusedTextColor = TT.Text,
+                        focusedBorderColor = TT.Accent, unfocusedBorderColor = TT.Track,
+                        cursorColor = TT.Accent, focusedContainerColor = TT.CardFocus, unfocusedContainerColor = TT.Card,
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                )
+                Text("Type with the keyboard, then press Done (or Back) to finish.", color = TT.Dim, fontSize = 11.sp)
+            }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(150)
+                runCatching { fieldFocus.requestFocus() }
+                keyboard?.show()
+            }
+        }
+    }
+    // Back on the tile after typing, so the next press of Down goes to the next setting.
+    androidx.compose.runtime.LaunchedEffect(refocus) {
+        if (refocus) {
+            kotlinx.coroutines.delay(100)
+            runCatching { tileFocus.requestFocus() }
+            refocus = false
         }
     }
 }

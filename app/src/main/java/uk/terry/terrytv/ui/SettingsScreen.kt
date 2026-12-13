@@ -90,34 +90,28 @@ fun SettingsScreen(vm: AppViewModel) {
         ) {
             item { SectionTitle("Server", "Your Dispatcharr server and a Dispatcharr user with an XC password. The provider is managed in Dispatcharr.") }
             item {
-                OutlinedTextField(
+                TvTextField(
                     value = server,
                     onValueChange = { server = it },
-                    label = { M3Text("Server address") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    label = "Server address",
+                    keyboardType = KeyboardType.Uri,
                     modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                 )
             }
             item {
                 Row(Modifier.widthIn(max = 640.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    OutlinedTextField(
+                    TvTextField(
                         value = user,
                         onValueChange = { user = it },
-                        label = { M3Text("Username") },
-                        singleLine = true,
-                        colors = fieldColors,
+                        label = "Username",
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedTextField(
+                    TvTextField(
                         value = pass,
                         onValueChange = { pass = it },
-                        label = { M3Text("XC password") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        label = "XC password",
+                        password = true,
+                        keyboardType = KeyboardType.Password,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -222,12 +216,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 val savedName by vm.deviceName.collectAsState()
                 var name by remember(savedName) { mutableStateOf(savedName) }
                 Row(Modifier.widthIn(max = 640.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    TvTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { M3Text("Name of this TV (for Terry's update list)") },
-                        singleLine = true,
-                        colors = fieldColors,
+                        label = "Name of this TV (for Terry's update list)",
                         modifier = Modifier.weight(1f),
                     )
                     TvTile(onClick = { vm.setDeviceName(name) }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
@@ -254,15 +246,15 @@ fun SettingsScreen(vm: AppViewModel) {
                             Text("Disconnect recordings", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                         }
                     } else {
-                        OutlinedTextField(
+                        TvTextField(
                             value = dvrUser, onValueChange = { dvrUser = it },
-                            label = { M3Text("Dispatcharr username") }, singleLine = true, colors = fieldColors,
+                            label = "Dispatcharr username",
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        TvTextField(
                             value = dvrPass, onValueChange = { dvrPass = it },
-                            label = { M3Text("Dispatcharr password") }, singleLine = true, colors = fieldColors,
-                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            label = "Dispatcharr password", password = true,
+                            keyboardType = KeyboardType.Password,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         TvTile(

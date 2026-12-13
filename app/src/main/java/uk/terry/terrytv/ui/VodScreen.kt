@@ -190,22 +190,11 @@ fun VodScreen(vm: AppViewModel, kind: VodKind) {
 
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     if (selected == VOD_SEARCH) {
-                        OutlinedTextField(
+                        TvTextField(
                             value = query,
                             onValueChange = { vm.setVodQuery(kind, it) },
-                            label = { M3Text("Search ${kind.name.lowercase()}") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TT.Text,
-                                unfocusedTextColor = TT.Text,
-                                focusedBorderColor = TT.Accent,
-                                unfocusedBorderColor = TT.Track,
-                                focusedLabelColor = TT.Accent,
-                                unfocusedLabelColor = TT.Muted,
-                                cursorColor = TT.Accent,
-                                focusedContainerColor = TT.CardFocus,
-                                unfocusedContainerColor = TT.Card,
-                            ),
+                            label = "Search ${kind.name.lowercase()}",
+                            placeholder = "Press OK to type a title",
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         )
                         // v0.5.3: recent searches, one press to run again.
