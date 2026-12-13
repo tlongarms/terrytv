@@ -36,6 +36,7 @@ class SettingsStore(private val context: Context) {
         val vodFavourites = stringPreferencesKey("vod_favourites")
         val seenVersion = intPreferencesKey("seen_version")
         val deviceName = stringPreferencesKey("device_name")
+        val dvrKey = stringPreferencesKey("dvr_key")
         val vodWatched = stringPreferencesKey("vod_watched")
         val vodTracks = stringPreferencesKey("vod_tracks")
         val vodSearches = stringPreferencesKey("vod_searches")
@@ -243,6 +244,13 @@ class SettingsStore(private val context: Context) {
             val next = (listOf(q) + mine.filter { !it.equals(q, ignoreCase = true) }).take(5)
             p[Keys.vodSearches] = (next.map { kind + SEP_FIELD + it } + others).joinToString(SEP_LINE)
         }
+    }
+
+    /** Dispatcharr API key for recordings (v0.7); empty means recordings aren't connected. */
+    val dvrKey: Flow<String> = context.dataStore.data.map { it[Keys.dvrKey].orEmpty() }
+
+    suspend fun setDvrKey(key: String) {
+        context.dataStore.edit { it[Keys.dvrKey] = key.trim() }
     }
 
     /** Name of this TV in check-ins (FB7); empty means a default from the model. */

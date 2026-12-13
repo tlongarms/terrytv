@@ -7,7 +7,15 @@ import uk.terry.terrytv.BuildConfig
  * versionCode, in plain words for the people watching. Keep each list to three or four lines.
  */
 object ReleaseNotes {
+    private val FAMILY = BuildConfig.APPLICATION_ID.endsWith(".family")
+
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        18 to ("0.7.0" to listOfNotNull(
+            "Recordings: press ☰ on a programme in the guide to record it, or every episode".takeIf { !FAMILY },
+            "Recordings on Home: watch them, even while they're still recording; hold OK to stop or delete".takeIf { !FAMILY },
+            "Dispatcharr does the recording, so several can run at once with the TV off".takeIf { !FAMILY },
+            "The guide's ☰ button now offers reminders and watching, as well as Home".takeIf { FAMILY },
+        )),
         17 to ("0.6.4" to listOf(
             "Clearer messages when a video is in a format this Fire TV can't play, or when your broadband provider is blocking it",
         )),

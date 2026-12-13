@@ -619,6 +619,12 @@ fun PlayerScreen(vm: AppViewModel) {
                         add(TrackChoice("Watch two channels side by side", -4, null, 0, null, false, action = "side"))
                         add(TrackChoice("Picture in picture (second channel in a corner)", -4, null, 0, null, false, action = "pip"))
                     }
+                    if (vm.dvrOn) {
+                        val nowP = vm.nowNextOf(ch, System.currentTimeMillis()).first
+                        val rec = nowP?.let { vm.recordingFor(ch, it) }
+                        if (rec != null && rec.isRecording) add(TrackChoice("● Stop recording ${rec.title}", -4, null, 0, null, false, action = "recstop"))
+                        else if (rec == null) add(TrackChoice("● Record what's on now" + (nowP?.let { " (${it.title})" } ?: ""), -4, null, 0, null, false, action = "recnow"))
+                    }
                     if (archiveDays > 0) {
                         add(TrackChoice("Restart this programme (⏪)", -4, null, 0, null, false, action = "restart"))
                         add(TrackChoice("Catch up on this channel ($archiveDays day${if (archiveDays == 1) "" else "s"})", -4, null, 0, null, false, action = "catchup"))
@@ -632,6 +638,8 @@ fun PlayerScreen(vm: AppViewModel) {
                             a == "side" -> { pickSecond = DualLayout.Side; listOpen = true }
                             a == "pip" -> { pickSecond = DualLayout.Corner; listOpen = true }
                             a == "restart" -> vm.restartProgramme(ch)
+                            a == "recnow" -> vm.recordNow(ch)
+                            a == "recstop" -> vm.nowNextOf(ch, System.currentTimeMillis()).first?.let { p -> vm.recordingFor(ch, p) }?.let { vm.stopRecording(it) }
                             a == "catchup" -> catchupOpen = true
                             a == "layout" -> vm.toggleDualLayout()
                             a == "swap" -> vm.swapDual()
@@ -802,6 +810,8 @@ internal fun TrackMenu(
     smoothSecs: Int? = null,
     boostDb: Int? = null,
     extra: List<TrackChoice> = emptyList(),
+    /** Only the [extra] actions, no sound or subtitle choices (v0.7, the guide's menu). */
+    actionsOnly: Boolean = false,
     onPick: (TrackChoice) -> Unit,
 ) {
     val choices = remember(tracks, qualities, currentVariantId, smoothSecs, boostDb, extra) {
@@ -824,7 +834,7 @@ internal fun TrackMenu(
                 out += TrackChoice(if (db == 0) "Volume boost: off" else "Volume boost: +$db dB", -3, null, 0, null, db == boostDb, boost = db)
             }
         }
-        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+        for (type in if (actionsOnly) emptyList() else listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             if (type == C.TRACK_TYPE_TEXT) {
                 out += TrackChoice("Subtitles off", type, null, 0, null, false)
             }

@@ -236,6 +236,56 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
+            // v0.7: recordings through Dispatcharr's DVR (Terry's build only).
+            if (vm.dvrAvailable) item {
+                val key by vm.dvrKey.collectAsState()
+                var dvrUser by remember { mutableStateOf("") }
+                var dvrPass by remember { mutableStateOf("") }
+                var dvrStatus by remember { mutableStateOf<String?>(null) }
+                var busy by remember { mutableStateOf(false) }
+                Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle(
+                        "Recordings",
+                        if (key.isNotBlank()) "Connected to Dispatcharr. Record from the guide with ☰; recordings are under Recordings on Home."
+                        else "Sign in once with your Dispatcharr web login (the one for the Dispatcharr page). TerryTV keeps only a key, never the password.",
+                    )
+                    if (key.isNotBlank()) {
+                        TvTile(onClick = { vm.disconnectDvr() }, selected = true, selectedColor = TT.Raised, radius = 8.dp) {
+                            Text("Disconnect recordings", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = dvrUser, onValueChange = { dvrUser = it },
+                            label = { M3Text("Dispatcharr username") }, singleLine = true, colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = dvrPass, onValueChange = { dvrPass = it },
+                            label = { M3Text("Dispatcharr password") }, singleLine = true, colors = fieldColors,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TvTile(
+                            onClick = {
+                                if (!busy && dvrUser.isNotBlank() && dvrPass.isNotBlank()) {
+                                    busy = true
+                                    dvrStatus = "Connecting…"
+                                    vm.connectDvr(dvrUser, dvrPass) { err ->
+                                        busy = false
+                                        dvrPass = ""
+                                        dvrStatus = err ?: "Connected"
+                                    }
+                                }
+                            },
+                            selected = true, selectedColor = TT.Raised, radius = 8.dp,
+                        ) {
+                            Text("Connect recordings", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                    }
+                    dvrStatus?.let { Text(it, fontSize = 12.sp, color = TT.Soft) }
+                }
+            }
+
             item {
                 SectionTitle(
                     "Categories",

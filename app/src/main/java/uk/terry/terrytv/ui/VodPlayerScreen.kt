@@ -73,6 +73,7 @@ fun VodPlayerScreen(vm: AppViewModel) {
     val player = remember {
         // v0.6.2: secure name lookups, so broadband DNS blocks (EE and others) don't stop a title.
         val http = uk.terry.terrytv.data.Net.media(15_000, 20_000)
+            .setDefaultRequestProperties(vm.vodPlay.value?.headers.orEmpty()) // recordings need the Dispatcharr key (v0.7)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
             .build()

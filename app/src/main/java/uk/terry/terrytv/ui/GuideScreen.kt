@@ -86,6 +86,9 @@ fun GuideScreen(vm: AppViewModel) {
     var windowStart by remember { mutableLongStateOf(savedCursor?.let { floor30(it) } ?: home) }
     var chipMode by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    // v0.7: ☰ on a programme: record it, record the series, reminders.
+    var actionsOpen by remember { mutableStateOf(false) }
+    val recordings by vm.recordings.collectAsState()
 
     // Start on the channel last watched when it is in this category.
     LaunchedEffect(selected) {
@@ -95,9 +98,9 @@ fun GuideScreen(vm: AppViewModel) {
         row = idx
         topRow = (idx - 2).coerceAtLeast(0)
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(actionsOpen) {
         delay(100)
-        runCatching { focus.requestFocus() }
+        if (!actionsOpen) runCatching { focus.requestFocus() }
     }
 
     val rowSafe = row.coerceIn(0, (channels.size - 1).coerceAtLeast(0))
@@ -124,6 +127,7 @@ fun GuideScreen(vm: AppViewModel) {
 
     BackHandler {
         when {
+            actionsOpen -> actionsOpen = false
             chipMode -> chipMode = false
             windowStart != home || cursor < now - MIN || cursor > now + 30 * MIN -> {
                 windowStart = home
@@ -140,6 +144,7 @@ fun GuideScreen(vm: AppViewModel) {
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                if (actionsOpen) return@onPreviewKeyEvent false
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val visibleCats = categories
                 val catIdx = visibleCats.indexOfFirst { it.id == selected }.coerceAtLeast(0)
@@ -174,7 +179,7 @@ fun GuideScreen(vm: AppViewModel) {
                     }
                     AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_PAGE_UP -> { moveRow(-VISIBLE_ROWS); true }
                     AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_DOWN -> { moveRow(VISIBLE_ROWS); true }
-                    AndroidKeyEvent.KEYCODE_MENU -> { vm.goHome(); true }
+                    AndroidKeyEvent.KEYCODE_MENU -> { if (channel != null && !chipMode) actionsOpen = true else vm.goHome(); true }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
                         when {
                             chipMode -> chipMode = false
@@ -266,6 +271,7 @@ fun GuideScreen(vm: AppViewModel) {
                                 now = now,
                                 cursor = if (r == rowSafe && !chipMode) cursor else null,
                                 remindedStarts = reminders.filter { it.streamId == ch.id }.map { it.start }.toSet(),
+                                recordings = recordings,
                             )
                         }
                     }
@@ -283,6 +289,49 @@ fun GuideScreen(vm: AppViewModel) {
                 }
             }
         }
+    }
+
+    if (actionsOpen && channel != null) {
+        val p = focusedProg
+        val rec = p?.let { vm.recordingFor(channel, it, recordings) }
+        val reminded = p != null && reminders.any { it.streamId == channel.id && it.start == p.start }
+        val acts = buildList {
+            if (p != null && p.stop > now && vm.dvrOn) {
+                when {
+                    rec == null -> add(TrackChoice("● Record this" + if (p.start <= now) " (from now)" else "", -4, null, 0, null, false, action = "rec"))
+                    rec.isRecording -> add(TrackChoice("Stop recording (keep what's recorded)", -4, null, 0, null, false, action = "stop"))
+                    else -> add(TrackChoice("Cancel this recording", -4, null, 0, null, false, action = "cancel"))
+                }
+                add(TrackChoice("● Record every episode of ${p.title}", -4, null, 0, null, false, action = "series"))
+                add(TrackChoice("● Record new episodes only", -4, null, 0, null, false, action = "seriesnew"))
+            } else if (p != null && p.stop > now && vm.dvrAvailable) {
+                add(TrackChoice("Recording: connect it in Settings first", -4, null, 0, null, false, action = "settings"))
+            }
+            if (p != null && p.start > now) add(TrackChoice(if (reminded) "Cancel reminder" else "Remind me", -4, null, 0, null, false, action = "remind"))
+            if (p == null || p.start <= now) add(TrackChoice("Watch ${channel.name}", -4, null, 0, null, false, action = "watch"))
+            add(TrackChoice("Back to Home", -4, null, 0, null, false, action = "home"))
+        }
+        TrackMenu(
+            tracks = androidx.media3.common.Tracks.EMPTY,
+            qualities = emptyList(),
+            currentVariantId = null,
+            extra = acts,
+            actionsOnly = true,
+            onPick = { c ->
+                actionsOpen = false
+                when (c.action) {
+                    "rec" -> p?.let { vm.recordProgramme(channel, it) }
+                    "stop" -> rec?.let { vm.stopRecording(it) }
+                    "cancel" -> rec?.let { vm.deleteRecording(it) }
+                    "series" -> p?.let { vm.recordSeries(channel, it, newOnly = false) }
+                    "seriesnew" -> p?.let { vm.recordSeries(channel, it, newOnly = true) }
+                    "remind" -> p?.let { vm.toggleReminder(channel, it) }
+                    "watch" -> vm.play(channel, fromCategory = selected)
+                    "settings" -> vm.openSettings()
+                    "home" -> vm.goHome()
+                }
+            },
+        )
     }
 }
 
@@ -310,6 +359,7 @@ private fun GuideRow(
     now: Long,
     cursor: Long?,
     remindedStarts: Set<Long>,
+    recordings: List<uk.terry.terrytv.data.DvrRecording> = emptyList(),
 ) {
     val progs = vm.programmesOf(ch).filter { it.stop > windowStart && it.start < windowEnd }
     Row(Modifier.fillMaxWidth().height(42.dp)) {
@@ -393,6 +443,11 @@ private fun GuideRow(
                     if (p.start in remindedStarts) {
                         Spacer(Modifier.width(6.dp))
                         Text("⏰", fontSize = 10.sp)
+                    }
+                    // v0.7: red dot for a recording set, ring while it records.
+                    if (recordings.isNotEmpty() && p.stop > now - 6 * 60 * MIN) vm.recordingFor(ch, p, recordings)?.let { r ->
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (r.isRecording) "◉" else "●", color = if (isFocus) Color.White else TT.Live, fontSize = 11.sp)
                     }
                 }
             }

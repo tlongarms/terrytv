@@ -77,6 +77,8 @@ data class VodPlay(
     val episode: Episode? = null,
     /** Where Back from the player goes; set for catch-up, which returns to live TV (v0.6). */
     val returnTo: Screen? = null,
+    /** Extra request headers, such as the Dispatcharr key for recordings (v0.7). */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 /** Two channels at once (v0.6): side by side, or a second channel in the corner. */
@@ -828,7 +830,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called every few seconds and on exit. Near the end counts as watched and clears the point. */
     fun saveVodPosition(play: VodPlay, positionMs: Long, durationMs: Long) {
-        if (play.key.startsWith("c:")) return // catch-up is not tracked as a film or episode
+        if (play.key.startsWith("c:") || play.key.startsWith("r:")) return // catch-up and recordings are not tracked as films
         if (positionMs < 15_000 && play.startAtMs == 0L) return
         val finished = durationMs > 0 && (durationMs - positionMs < 120_000 || positionMs > durationMs * 0.95)
         viewModelScope.launch {
@@ -843,7 +845,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Playback reached the end: next episode for a series, otherwise back to the details. */
     fun onVodEnded() {
         val play = _vodPlay.value ?: return
-        if (play.key.startsWith("c:")) { closeVodPlayer(); return }
+        if (play.key.startsWith("c:") || play.key.startsWith("r:")) { closeVodPlayer(); return }
         viewModelScope.launch {
             settings.setResume(play.key, null, 0, play.seriesId)
             settings.setVodWatched(listOf(play.key), true)
@@ -1331,4 +1333,149 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         streamUrl(light ?: pref)
     }
+
+    // ---- Recordings through Dispatcharr (v0.7, Terry's build only) ----------------------------------
+
+    /** Dispatcharr API key; empty until recordings are connected in Settings. */
+    val dvrKey: StateFlow<String> = settings.dvrKey.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    /** Recordings only make sense where Dispatcharr is behind TerryTV: not the family copies. */
+    val dvrAvailable: Boolean get() = !updater.isFamily
+
+    private fun dvr(): uk.terry.terrytv.data.DvrApi? {
+        val key = dvrKey.value.takeIf { it.isNotBlank() } ?: return null
+        val cfg = _config.value ?: return null
+        if (!dvrAvailable) return null
+        return uk.terry.terrytv.data.DvrApi(cfg.base, key)
+    }
+
+    val dvrOn: Boolean get() = dvr() != null
+
+    private val _recordings = MutableStateFlow<List<uk.terry.terrytv.data.DvrRecording>>(emptyList())
+    val recordings: StateFlow<List<uk.terry.terrytv.data.DvrRecording>> = _recordings.asStateFlow()
+    private var dvrIds: Map<Int, Int> = emptyMap()
+
+    init {
+        // Keep the recordings list fresh while TerryTV is open.
+        viewModelScope.launch {
+            delay(8_000)
+            while (true) {
+                refreshRecordings()
+                delay(60_000)
+            }
+        }
+    }
+
+    fun refreshRecordings() {
+        val api = dvr() ?: run { _recordings.value = emptyList(); return }
+        viewModelScope.launch {
+            runCatching {
+                if (dvrIds.isEmpty()) dvrIds = runCatching { api.channelIdsByNumber() }.getOrDefault(emptyMap())
+                _recordings.value = api.recordings()
+            }
+        }
+    }
+
+    /** Sign in once with the Dispatcharr web login; only the key it gives is kept. */
+    fun connectDvr(user: String, pass: String, onDone: (String?) -> Unit) {
+        val cfg = _config.value ?: return onDone("Set up the server first")
+        viewModelScope.launch {
+            val r = runCatching { uk.terry.terrytv.data.DvrApi.obtainKey(cfg.base, user.trim(), pass) }
+            r.onSuccess { key ->
+                settings.setDvrKey(key)
+                dvrIds = emptyMap()
+                delay(200)
+                refreshRecordings()
+                onDone(null)
+            }.onFailure { onDone(it.message ?: "Could not connect") }
+        }
+    }
+
+    fun disconnectDvr() {
+        viewModelScope.launch { settings.setDvrKey(""); _recordings.value = emptyList() }
+    }
+
+    /** Dispatcharr's channel id for a channel: matched by number, else the Xtream id. */
+    private fun dvrChannelId(ch: Channel): Int {
+        val v = preferredVariant(primaryOf(ch))
+        return dvrIds[v.num] ?: v.id
+    }
+
+    private fun dvrChannelIds(ch: Channel): Set<Int> =
+        variantsOf(primaryOf(ch)).flatMap { listOfNotNull(dvrIds[it.num], it.id) }.toSet()
+
+    /** The recording set for a programme on a channel, if any. */
+    fun recordingFor(ch: Channel, p: Programme, list: List<uk.terry.terrytv.data.DvrRecording> = _recordings.value): uk.terry.terrytv.data.DvrRecording? {
+        val ids = dvrChannelIds(ch)
+        return list.firstOrNull { r ->
+            r.channelId in ids && (r.programStart == p.start || (r.programStart == null && r.start < p.stop && r.end > p.start + 60_000))
+        }
+    }
+
+    private fun dvrAction(done: String, block: suspend (uk.terry.terrytv.data.DvrApi) -> Unit) {
+        val api = dvr() ?: return showToast("Connect recordings in Settings first")
+        viewModelScope.launch {
+            runCatching {
+                if (dvrIds.isEmpty()) dvrIds = runCatching { api.channelIdsByNumber() }.getOrDefault(emptyMap())
+                block(api)
+            }.onSuccess { showToast(done); delay(1_500); refreshRecordings() }
+                .onFailure { showToast(it.message ?: "Dispatcharr couldn't do that") }
+        }
+    }
+
+    /** Record a programme, two minutes early and three late, like a set-top box. */
+    fun recordProgramme(ch: Channel, p: Programme) {
+        val now = System.currentTimeMillis()
+        val start = maxOf(now, p.start - 2 * 60_000)
+        dvrAction("Recording set: ${p.title}") { api ->
+            api.record(dvrChannelId(ch), start, p.stop + 3 * 60_000, p, epgIdOf(ch))
+        }
+    }
+
+    fun recordSeries(ch: Channel, p: Programme, newOnly: Boolean) {
+        val tvg = epgIdOf(ch) ?: return showToast("This channel has no guide, so a series can't be matched")
+        dvrAction(if (newOnly) "Recording new episodes of ${p.title}" else "Recording every episode of ${p.title}") { api ->
+            api.seriesRule(tvg, p.title, newOnly, dvrChannelId(ch))
+        }
+    }
+
+    /** Record what's on now on a channel, from now to the end of the programme (or an hour). */
+    fun recordNow(ch: Channel) {
+        val now = System.currentTimeMillis()
+        val p = nowNextOf(ch, now).first
+        if (p != null) recordProgramme(ch, p)
+        else dvrAction("Recording ${primaryOf(ch).name} for the next hour") { api -> api.record(dvrChannelId(ch), now, now + 60 * 60_000, null, epgIdOf(ch)) }
+    }
+
+    fun deleteRecording(r: uk.terry.terrytv.data.DvrRecording) =
+        dvrAction(if (r.isScheduled) "Recording cancelled" else "Recording deleted") { api -> api.delete(r.id) }
+
+    fun stopRecording(r: uk.terry.terrytv.data.DvrRecording) =
+        dvrAction("Recording stopped; what's recorded so far is kept") { api -> api.stop(r.id) }
+
+    fun playRecording(r: uk.terry.terrytv.data.DvrRecording) {
+        val api = dvr() ?: return
+        if (r.isScheduled) return showToast("This recording starts at ${hhmm(r.start)}")
+        val chName = channelNameForDvr(r.channelId)
+        _vodPlay.value = VodPlay(
+            url = api.playUrl(r),
+            title = r.title,
+            subtitle = listOfNotNull(r.subtitle, chName, if (r.isRecording) "still recording" else null).joinToString("  ·  ").ifBlank { null },
+            key = "r:${r.id}",
+            startAtMs = 0L,
+            returnTo = _screen.value,
+            headers = api.playHeaders,
+        )
+        _screen.value = Screen.VodPlayer
+    }
+
+    fun channelNameForDvr(dvrId: Int): String? {
+        val num = dvrIds.entries.firstOrNull { it.value == dvrId }?.key
+        val all = repo.data.value?.channels.orEmpty()
+        val ch = (num?.let { n -> all.firstOrNull { it.num == n } }) ?: all.firstOrNull { it.id == dvrId }
+        return ch?.let { primaryOf(it).name }
+    }
+
+    /** The guide id (tvg-id) Dispatcharr knows the channel by. */
+    private fun epgIdOf(ch: Channel): String? = variantsOf(primaryOf(ch)).firstNotNullOfOrNull { it.epgId?.takeIf { e -> e.isNotBlank() } }
 }

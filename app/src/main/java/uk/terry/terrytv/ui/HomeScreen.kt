@@ -78,14 +78,22 @@ fun HomeScreen(vm: AppViewModel) {
     val resume by vm.resumePoints.collectAsState()
     val continueItems = remember(vodData, resume) { vm.continueItems(vodData, resume) }
     var showContinue by remember { mutableStateOf(false) }
-    val railCats = remember(categories, continueItems.size) {
-        if (continueItems.isEmpty()) categories
-        else {
-            val at = categories.indexOfLast { it.id == CAT_FAVOURITES || it.id == CAT_RECENT } + 1
-            categories.take(at) + CategoryRow(CAT_CONTINUE_HOME, "Continue watching", continueItems.size) + categories.drop(at)
-        }
+    // v0.7: Recordings (Dispatcharr's DVR) as another entry, in Terry's build once connected.
+    val dvrKey by vm.dvrKey.collectAsState()
+    val recordings by vm.recordings.collectAsState()
+    val showRecRail = vm.dvrAvailable && dvrKey.isNotBlank()
+    var showRecordings by remember { mutableStateOf(false) }
+    var recAction by remember { mutableStateOf<uk.terry.terrytv.data.DvrRecording?>(null) }
+    val railCats = remember(categories, continueItems.size, showRecRail, recordings.size) {
+        val at = categories.indexOfLast { it.id == CAT_FAVOURITES || it.id == CAT_RECENT } + 1
+        val extra = listOfNotNull(
+            CategoryRow(CAT_CONTINUE_HOME, "Continue watching", continueItems.size).takeIf { continueItems.isNotEmpty() },
+            CategoryRow(CAT_RECORDINGS_HOME, "Recordings", recordings.size).takeIf { showRecRail },
+        )
+        categories.take(at) + extra + categories.drop(at)
     }
     val contVisible = showContinue && continueItems.isNotEmpty()
+    val recVisible = showRecordings && showRecRail
     // v0.5.3: hold OK on a Continue watching item to remove it, after a confirmation.
     var confirmRemove by remember { mutableStateOf<AppViewModel.ContinueItem?>(null) }
     // v0.5.4: Back on Home asks before leaving TerryTV.
@@ -121,23 +129,30 @@ fun HomeScreen(vm: AppViewModel) {
                 LazyColumn(Modifier.width(156.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     itemsIndexed(railCats, key = { _, c -> c.id }) { _, cat ->
                         val isCont = cat.id == CAT_CONTINUE_HOME
-                        val isSel = if (contVisible) isCont else cat.id == selected
+                        val isRec = cat.id == CAT_RECORDINGS_HOME
+                        val isSel = when {
+                            contVisible -> isCont
+                            recVisible -> isRec
+                            else -> cat.id == selected
+                        }
                         TvTile(
-                            onClick = { if (!isCont) { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } } },
+                            onClick = { if (!isCont && !isRec) { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } } },
                             selected = isSel,
                             selectedColor = TT.Accent,
                             radius = 8.dp,
                             modifier = Modifier.fillMaxWidth().onFocusChanged {
                                 if (it.isFocused) {
                                     showContinue = isCont
-                                    if (!isCont) vm.selectCategory(cat.id)
+                                    showRecordings = isRec
+                                    if (isRec) vm.refreshRecordings()
+                                    if (!isCont && !isRec) vm.selectCategory(cat.id)
                                     moving = null
                                 }
                             },
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    (if (cat.id == CAT_FAVOURITES) "★ " else if (isCont) "▶ " else "") + cat.name,
+                                    (if (cat.id == CAT_FAVOURITES) "★ " else if (isCont) "▶ " else if (isRec) "● " else "") + cat.name,
                                     color = if (isSel) Color.White else TT.Soft,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -151,8 +166,16 @@ fun HomeScreen(vm: AppViewModel) {
                     }
                 }
 
-                // Channel cards (or Continue watching, v0.5.3)
-                if (contVisible) {
+                // Channel cards (or Continue watching, v0.5.3, or Recordings, v0.7)
+                if (recVisible) {
+                    if (recordings.isEmpty()) {
+                        CenterMessage("No recordings yet. In the guide, press ☰ on a programme to record it.", Modifier.weight(1f).fillMaxHeight())
+                    } else LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(recordings, key = { _, r -> r.id }) { _, r ->
+                            RecordingCard(vm, r, onClick = { vm.playRecording(r) }, onLongClick = { recAction = r })
+                        }
+                    }
+                } else if (contVisible) {
                     LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(continueItems, key = { _, c -> c.key }) { _, item ->
                             ContinueCard(item, onClick = { vm.openContinue(item) }, onLongClick = { confirmRemove = item })
@@ -215,6 +238,26 @@ fun HomeScreen(vm: AppViewModel) {
             onConfirm = { confirmExit = false; activity?.finish() },
             onCancel = { confirmExit = false },
         )
+    }
+
+    recAction?.let { r ->
+        if (r.isRecording) {
+            ConfirmPanel(
+                title = "Stop recording ${r.title}?",
+                detail = "What's been recorded so far is kept. To remove it, hold OK on it again afterwards.",
+                confirmLabel = "Stop",
+                onConfirm = { vm.stopRecording(r); recAction = null },
+                onCancel = { recAction = null },
+            )
+        } else {
+            ConfirmPanel(
+                title = if (r.isScheduled) "Cancel the recording of ${r.title}?" else "Delete the recording of ${r.title}?",
+                detail = if (r.isScheduled) null else "The recording is removed from Dispatcharr for good.",
+                confirmLabel = if (r.isScheduled) "Cancel it" else "Delete",
+                onConfirm = { vm.deleteRecording(r); recAction = null },
+                onCancel = { recAction = null },
+            )
+        }
     }
 
     confirmRemove?.let { item ->
@@ -443,6 +486,36 @@ private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: L
 
 /** Home's Continue watching entry id; lives only on the Home screen (v0.5.3). */
 private const val CAT_CONTINUE_HOME = "__continue_home"
+private const val CAT_RECORDINGS_HOME = "__recordings_home"
+
+/** A recording in Dispatcharr's DVR (v0.7): status, channel and time; OK plays, hold OK stops or deletes. */
+@Composable
+private fun RecordingCard(vm: AppViewModel, r: uk.terry.terrytv.data.DvrRecording, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val day = remember(r.start) { java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.UK).format(java.util.Date(r.start)) }
+    val (badge, badgeColor) = when {
+        r.isRecording -> "● Recording" to TT.Live
+        r.isScheduled -> "Scheduled" to TT.Soft
+        r.failed -> "Incomplete" to TT.Dim
+        else -> "Recorded" to TT.Accent
+    }
+    TvTile(onClick = onClick, onLongClick = onLongClick, radius = 10.dp, restColor = TT.Card, focusedColor = TT.CardFocus, glow = true, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp, 54.dp).clip(RoundedCornerShape(4.dp)).background(TT.Raised), contentAlignment = Alignment.Center) {
+                if (r.poster != null) AsyncImage(model = r.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Text("●", color = badgeColor, fontSize = 16.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(listOfNotNull(r.title, r.subtitle).joinToString(" - "), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(vm.channelNameForDvr(r.channelId), "$day  ${hhmm(r.start)} - ${hhmm(r.end)}").joinToString("  ·  "),
+                    color = TT.Dim, fontSize = 11.sp, maxLines = 1,
+                )
+            }
+            Text(badge, color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
 
 @Composable
 private fun ContinueCard(item: AppViewModel.ContinueItem, onClick: () -> Unit, onLongClick: () -> Unit) {
