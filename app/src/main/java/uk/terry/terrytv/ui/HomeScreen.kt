@@ -84,16 +84,21 @@ fun HomeScreen(vm: AppViewModel) {
     val showRecRail = vm.dvrAvailable && dvrKey.isNotBlank()
     var showRecordings by remember { mutableStateOf(false) }
     var recAction by remember { mutableStateOf<uk.terry.terrytv.data.DvrRecording?>(null) }
+    // v0.7: find a live channel by name.
+    var showSearch by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    val searchResults = remember(searchText, channels.size) { vm.searchChannels(searchText) }
     val railCats = remember(categories, continueItems.size, showRecRail, recordings.size) {
         val at = categories.indexOfLast { it.id == CAT_FAVOURITES || it.id == CAT_RECENT } + 1
         val extra = listOfNotNull(
             CategoryRow(CAT_CONTINUE_HOME, "Continue watching", continueItems.size).takeIf { continueItems.isNotEmpty() },
             CategoryRow(CAT_RECORDINGS_HOME, "Recordings", recordings.size).takeIf { showRecRail },
         )
-        categories.take(at) + extra + categories.drop(at)
+        listOf(CategoryRow(CAT_SEARCH_HOME, "Search", 0)) + categories.take(at) + extra + categories.drop(at)
     }
     val contVisible = showContinue && continueItems.isNotEmpty()
     val recVisible = showRecordings && showRecRail
+    val searchVisible = showSearch
     // v0.5.3: hold OK on a Continue watching item to remove it, after a confirmation.
     var confirmRemove by remember { mutableStateOf<AppViewModel.ContinueItem?>(null) }
     // v0.5.4: Back on Home asks before leaving TerryTV.
@@ -130,13 +135,15 @@ fun HomeScreen(vm: AppViewModel) {
                     itemsIndexed(railCats, key = { _, c -> c.id }) { _, cat ->
                         val isCont = cat.id == CAT_CONTINUE_HOME
                         val isRec = cat.id == CAT_RECORDINGS_HOME
+                        val isSearch = cat.id == CAT_SEARCH_HOME
                         val isSel = when {
+                            searchVisible -> isSearch
                             contVisible -> isCont
                             recVisible -> isRec
                             else -> cat.id == selected
                         }
                         TvTile(
-                            onClick = { if (!isCont && !isRec) { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } } },
+                            onClick = { if (!isCont && !isRec && !isSearch) { vm.selectCategory(cat.id); runCatching { targetFocus.requestFocus() } } },
                             selected = isSel,
                             selectedColor = TT.Accent,
                             radius = 8.dp,
@@ -144,15 +151,16 @@ fun HomeScreen(vm: AppViewModel) {
                                 if (it.isFocused) {
                                     showContinue = isCont
                                     showRecordings = isRec
+                                    showSearch = isSearch
                                     if (isRec) vm.refreshRecordings()
-                                    if (!isCont && !isRec) vm.selectCategory(cat.id)
+                                    if (!isCont && !isRec && !isSearch) vm.selectCategory(cat.id)
                                     moving = null
                                 }
                             },
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    (if (cat.id == CAT_FAVOURITES) "★ " else if (isCont) "▶ " else if (isRec) "● " else "") + cat.name,
+                                    (if (cat.id == CAT_FAVOURITES) "★ " else if (isCont) "▶ " else if (isRec) "● " else if (isSearch) "🔍 " else "") + cat.name,
                                     color = if (isSel) Color.White else TT.Soft,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -160,14 +168,42 @@ fun HomeScreen(vm: AppViewModel) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text("${cat.count}", color = if (isSel) Color.White else TT.Dim, fontSize = 10.sp)
+                                if (!isSearch) Text("${cat.count}", color = if (isSel) Color.White else TT.Dim, fontSize = 10.sp)
                             }
                         }
                     }
                 }
 
                 // Channel cards (or Continue watching, v0.5.3, or Recordings, v0.7)
-                if (recVisible) {
+                if (searchVisible) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TvTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            label = "Search channels",
+                            placeholder = "Press OK and type part of a name, or a number",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        when {
+                            searchText.isBlank() -> CenterMessage("Type a few letters, such as \"sky sp\" or \"news\".", Modifier.fillMaxWidth().weight(1f))
+                            searchResults.isEmpty() -> CenterMessage("No channels match \"${searchText.trim()}\".", Modifier.fillMaxWidth().weight(1f))
+                            else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                itemsIndexed(searchResults, key = { _, c -> c.id }) { _, ch ->
+                                    ChannelCard(
+                                        vm = vm,
+                                        ch = ch,
+                                        now = now,
+                                        isFocused = ch.id == focused?.id,
+                                        isFavourite = ch.key in favourites,
+                                        isMoving = false,
+                                        onClick = { vm.play(ch) },
+                                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focused = ch },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (recVisible) {
                     if (recordings.isEmpty()) {
                         CenterMessage("No recordings yet. In the guide, press ☰ on a programme to record it.", Modifier.weight(1f).fillMaxHeight())
                     } else LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -487,6 +523,7 @@ private fun Hero(vm: AppViewModel, channel: Channel?, now: Long, guideVersion: L
 /** Home's Continue watching entry id; lives only on the Home screen (v0.5.3). */
 private const val CAT_CONTINUE_HOME = "__continue_home"
 private const val CAT_RECORDINGS_HOME = "__recordings_home"
+private const val CAT_SEARCH_HOME = "__search_home"
 
 /** A recording in Dispatcharr's DVR (v0.7): status, channel and time; OK plays, hold OK stops or deletes. */
 @Composable

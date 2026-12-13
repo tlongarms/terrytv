@@ -367,6 +367,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun channelsFor(categoryId: String?): List<Channel> =
         channelsFor(categoryId, merged.value, favourites.value, recents.value)
 
+    /** Channels whose name contains every word typed, or whose number starts with it (v0.7). */
+    fun searchChannels(query: String): List<Channel> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val words = q.split(Regex("\\s+"))
+        val hiddenCats = hiddenCategories.value
+        return merged.value.filter { ch ->
+            ch.categoryId !in hiddenCats &&
+                (words.all { w -> ch.name.lowercase().contains(w) } || ch.num.toString().startsWith(q))
+        }.sortedWith(compareBy<Channel> { !it.name.lowercase().startsWith(q) }.thenBy { it.num }).take(60)
+    }
+
     fun playingCategoryId(): String? = playingCategory ?: _playing.value?.categoryId
 
     // ---- Duplicates and quality -------------------------------------------------------------
@@ -1251,19 +1263,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Plays [minutes] of [channel] from [startMs] through the provider's catch-up; Back returns to live TV. */
-    fun playFromArchive(channel: Channel, startMs: Long, minutes: Int, title: String, subtitle: String?) {
+    fun playFromArchive(channel: Channel, startMs: Long, minutes: Int, title: String, subtitle: String?, returnTo: Screen = Screen.Player) {
         val cfg = _config.value ?: return
         val v = archiveVersionOf(channel) ?: return
         viewModelScope.launch {
             val url = api.timeshiftUrl(cfg, v.id, startMs, minutes, zone(cfg))
-            _vodPlay.value = VodPlay(url, title, subtitle, "c:${v.id}:$startMs", 0L, returnTo = Screen.Player)
+            _vodPlay.value = VodPlay(url, title, subtitle, "c:${v.id}:$startMs", 0L, returnTo = returnTo)
             _screen.value = Screen.VodPlayer
         }
     }
 
-    fun playCatchup(channel: Channel, p: Programme) {
+    fun playCatchup(channel: Channel, p: Programme, returnTo: Screen = Screen.Player) {
         val mins = ((p.stop - p.start) / 60_000).toInt() + 2
-        playFromArchive(channel, p.start, mins, p.title, "${primaryOf(channel).name}  ·  catch-up from ${hhmm(p.start)}")
+        playFromArchive(channel, p.start, mins, p.title, "${primaryOf(channel).name}  ·  catch-up from ${hhmm(p.start)}", returnTo)
     }
 
     /** Restart what's on now from its beginning (channels with catch-up). */

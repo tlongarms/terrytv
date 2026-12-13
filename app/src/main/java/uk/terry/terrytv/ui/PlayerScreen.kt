@@ -885,7 +885,7 @@ internal fun TrackMenu(
 
 /** Past programmes on a channel with catch-up, newest first; OK plays one (v0.6). */
 @Composable
-private fun CatchupPanel(vm: AppViewModel, channel: Channel, onPick: (Programme) -> Unit, onClose: () -> Unit) {
+internal fun CatchupPanel(vm: AppViewModel, channel: Channel, onPick: (Programme) -> Unit, onClose: () -> Unit) {
     var list by remember { mutableStateOf<List<Programme>?>(null) }
     LaunchedEffect(channel.id) { list = vm.catchupFor(channel) }
     BackHandler { onClose() }

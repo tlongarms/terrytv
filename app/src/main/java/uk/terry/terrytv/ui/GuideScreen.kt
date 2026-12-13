@@ -88,6 +88,7 @@ fun GuideScreen(vm: AppViewModel) {
     val focus = remember { FocusRequester() }
     // v0.7: ☰ on a programme: record it, record the series, reminders.
     var actionsOpen by remember { mutableStateOf(false) }
+    var catchupOpen by remember { mutableStateOf(false) }
     val recordings by vm.recordings.collectAsState()
 
     // Start on the channel last watched when it is in this category.
@@ -98,9 +99,9 @@ fun GuideScreen(vm: AppViewModel) {
         row = idx
         topRow = (idx - 2).coerceAtLeast(0)
     }
-    LaunchedEffect(actionsOpen) {
+    LaunchedEffect(actionsOpen, catchupOpen) {
         delay(100)
-        if (!actionsOpen) runCatching { focus.requestFocus() }
+        if (!actionsOpen && !catchupOpen) runCatching { focus.requestFocus() }
     }
 
     val rowSafe = row.coerceIn(0, (channels.size - 1).coerceAtLeast(0))
@@ -144,7 +145,7 @@ fun GuideScreen(vm: AppViewModel) {
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (actionsOpen) return@onPreviewKeyEvent false
+                if (actionsOpen || catchupOpen) return@onPreviewKeyEvent false
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val visibleCats = categories
                 val catIdx = visibleCats.indexOfFirst { it.id == selected }.coerceAtLeast(0)
@@ -187,7 +188,9 @@ fun GuideScreen(vm: AppViewModel) {
                             focusedProg == null || (focusedProg.start <= now && focusedProg.stop > now) ->
                                 vm.play(channel, fromCategory = selected)
                             focusedProg.start > now -> vm.toggleReminder(channel, focusedProg)
-                            else -> vm.showToast("Catch-up is coming in a later version")
+                            // v0.7: a programme that has finished plays from catch-up, where the channel has it.
+                            vm.archiveDaysOf(channel) > 0 -> vm.playCatchup(channel, focusedProg, returnTo = Screen.Guide)
+                            else -> vm.showToast("This channel doesn't keep catch-up")
                         }
                         true
                     }
@@ -309,6 +312,12 @@ fun GuideScreen(vm: AppViewModel) {
             }
             if (p != null && p.start > now) add(TrackChoice(if (reminded) "Cancel reminder" else "Remind me", -4, null, 0, null, false, action = "remind"))
             if (p == null || p.start <= now) add(TrackChoice("Watch ${channel.name}", -4, null, 0, null, false, action = "watch"))
+            val days = vm.archiveDaysOf(channel)
+            if (days > 0) {
+                if (p != null && p.stop <= now) add(TrackChoice("Watch this from catch-up", -4, null, 0, null, false, action = "cuthis"))
+                if (p != null && p.start <= now && p.stop > now) add(TrackChoice("Watch from the start", -4, null, 0, null, false, action = "restart"))
+                add(TrackChoice("Catch up on ${channel.name} ($days day${if (days == 1) "" else "s"})", -4, null, 0, null, false, action = "catchup"))
+            }
             add(TrackChoice("Back to Home", -4, null, 0, null, false, action = "home"))
         }
         TrackMenu(
@@ -327,11 +336,18 @@ fun GuideScreen(vm: AppViewModel) {
                     "seriesnew" -> p?.let { vm.recordSeries(channel, it, newOnly = true) }
                     "remind" -> p?.let { vm.toggleReminder(channel, it) }
                     "watch" -> vm.play(channel, fromCategory = selected)
+                    "cuthis" -> p?.let { vm.playCatchup(channel, it, returnTo = Screen.Guide) }
+                    "restart" -> p?.let { vm.playCatchup(channel, it, returnTo = Screen.Guide) }
+                    "catchup" -> catchupOpen = true
                     "settings" -> vm.openSettings()
                     "home" -> vm.goHome()
                 }
             },
         )
+    }
+
+    if (catchupOpen && channel != null) {
+        CatchupPanel(vm, channel, onPick = { p -> catchupOpen = false; vm.playCatchup(channel, p, returnTo = Screen.Guide) }, onClose = { catchupOpen = false })
     }
 }
 

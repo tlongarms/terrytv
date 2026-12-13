@@ -142,7 +142,21 @@ class XtreamApi(
             director = info?.get("director").str(),
             cast = info?.get("cast").str() ?: info?.get("actors").str(),
             backdrop = info?.get("backdrop_path").firstString(),
+            video = videoInfo(info),
         )
+    }
+
+    /** "video": {"codec_name": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le", "profile": "Main 10"}. */
+    private fun videoInfo(info: JsonObject?): VideoInfo? {
+        val v = info?.get("video") as? JsonObject ?: return null
+        val w = v["width"].str()?.toDoubleOrNull()?.toInt() ?: 0
+        val h = v["height"].str()?.toDoubleOrNull()?.toInt() ?: 0
+        val codec = v["codec_name"].str()
+        val tenBit = listOf(v["pix_fmt"].str(), v["profile"].str(), v["bits_per_raw_sample"].str()).any { s ->
+            s != null && (s.contains("10") || s.contains("12"))
+        }
+        if (codec == null && w == 0) return null
+        return VideoInfo(codec, w, h, tenBit)
     }
 
     suspend fun seriesDetail(cfg: ServerConfig, id: Int): SeriesDetail {
@@ -170,6 +184,7 @@ class XtreamApi(
                 plot = epInfo?.get("plot").str()?.takeIf { it.isNotBlank() },
                 durationSecs = epInfo?.get("duration_secs").str()?.toDoubleOrNull()?.toInt() ?: 0,
                 image = epInfo?.get("movie_image").str()?.takeIf { it.isNotBlank() },
+                video = videoInfo(epInfo),
             )
         }
         return SeriesDetail(

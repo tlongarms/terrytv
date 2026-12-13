@@ -46,6 +46,8 @@ data class MovieDetail(
     val director: String?,
     val cast: String?,
     val backdrop: String?,
+    /** Picture format, when the provider says (v0.7). */
+    val video: VideoInfo? = null,
 )
 
 data class Episode(
@@ -58,6 +60,8 @@ data class Episode(
     val plot: String?,
     val durationSecs: Int,
     val image: String?,
+    /** Picture format, when the provider says (v0.7). */
+    val video: VideoInfo? = null,
 )
 
 data class SeriesDetail(

@@ -517,6 +517,10 @@ private fun FilmDetail(vm: AppViewModel, item: VodItem) {
                 )
                 detail?.director?.takeIf { it.isNotBlank() }?.let { Text("Director  $it", color = TT.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 detail?.cast?.takeIf { it.isNotBlank() }?.let { Text("Cast  $it", color = TT.Muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                // v0.7: warn before playing a format this TV can't decode (4K, 10-bit HEVC on older sticks).
+                detail?.video?.takeIf { !uk.terry.terrytv.data.Playable.canPlay(it) }?.let { v ->
+                    Text("⚠  ${v.label.trim()}: this Fire TV probably can't play this version. A 4K Fire TV would.", color = Color(0xFFFFB454), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (resume != null) {
@@ -645,13 +649,15 @@ private fun SeriesDetailView(vm: AppViewModel, show: SeriesItem) {
                                         if (r != null) ProgressTrack(r.fraction, TT.Accent, Modifier.fillMaxWidth())
                                     }
                                     Spacer(Modifier.width(12.dp))
+                                    val cantPlay = ep.video?.let { !uk.terry.terrytv.data.Playable.canPlay(it) } == true
                                     val right = when {
+                                        cantPlay -> "⚠ ${ep.video?.label?.trim()} · won't play here"
                                         r != null -> "Resume ${mmss(r.positionMs)}"
                                         episodeKey(ep.id) in watched -> "✓ Watched"
                                         ep.durationSecs > 0 -> "${ep.durationSecs / 60} min"
                                         else -> ""
                                     }
-                                    Text(right, color = if (r != null) TT.Accent else TT.Dim, fontSize = 11.sp)
+                                    Text(right, color = if (cantPlay) Color(0xFFFFB454) else if (r != null) TT.Accent else TT.Dim, fontSize = 11.sp)
                                 }
                             }
                         }
