@@ -1,6 +1,7 @@
 package uk.terry.terrytv.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +17,8 @@ import java.io.File
 /**
  * Films and series, cache-first like the channel list (spec A1): the saved copy shows straight away,
  * a refresh runs quietly afterwards. Errors here never show in the header, so a server without
- * VOD (for example Dispatcharr) simply has no Films or Series tabs.
+ * VOD (for example Dispatcharr) simply has no Films or Series tabs. A list that fails to load
+ * keeps its saved copy (v0.7.1, see [mergeVod]).
  */
 @OptIn(ExperimentalSerializationApi::class)
 class VodRepository(
@@ -44,33 +46,44 @@ class VodRepository(
         _data.value = null
     }
 
-    suspend fun refresh(cfg: ServerConfig, force: Boolean = false) {
+    /** Returns the lists that could not be refreshed; empty when all is well or nothing was due. */
+    suspend fun refresh(cfg: ServerConfig, force: Boolean = false): List<VodProblem> {
         val current = _data.value
-        // An empty result is checked again sooner, so VOD switched on in Dispatcharr shows up the same evening.
-        val staleAfter = if (current != null && current.movies.isEmpty() && current.series.isEmpty()) EMPTY_STALE_AFTER_MS else STALE_AFTER_MS
-        if (!force && current != null && System.currentTimeMillis() - current.savedAt < staleAfter) return
-        if (!lock.tryLock()) return
+        // An empty list is checked again sooner, so VOD switched on in Dispatcharr shows up the same evening.
+        val staleAfter = if (current != null && (current.movies.isEmpty() || current.series.isEmpty())) EMPTY_STALE_AFTER_MS else STALE_AFTER_MS
+        if (!force && current != null && System.currentTimeMillis() - current.savedAt < staleAfter) return emptyList()
+        if (!lock.tryLock()) return emptyList()
         try {
             _refreshing.value = true
-            val next = VodCache(
-                savedAt = System.currentTimeMillis(),
-                movieCategories = api.vodCategories(cfg),
-                movies = api.vodStreams(cfg),
-                seriesCategories = api.seriesCategories(cfg),
-                series = api.seriesList(cfg),
-            )
+            val films = VodPart(attempt { api.vodCategories(cfg) }, attempt { api.vodStreams(cfg) })
+            val series = VodPart(attempt { api.seriesCategories(cfg) }, attempt { api.seriesList(cfg) })
+            val (next, problems) = mergeVod(_data.value, films, series, System.currentTimeMillis())
+            // Nothing saved and nothing fetched: stay "not loaded" rather than saving an empty list.
+            if (_data.value == null && problems.isNotEmpty() && next.movies.isEmpty() && next.series.isEmpty()) return problems
             _data.value = next
             withContext(Dispatchers.IO) {
                 val tmp = File(file.parentFile, "vod.json.tmp")
                 tmp.outputStream().buffered().use { json.encodeToStream(VodCache.serializer(), next, it) }
                 tmp.renameTo(file)
             }
-        } catch (_: Exception) {
+            return problems
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             // Keep whatever we had; VOD is never allowed to disturb live TV.
+            return listOf(VodProblem("Films and series", "Could not save the lists: ${e.javaClass.simpleName}", 0))
         } finally {
             _refreshing.value = false
             lock.unlock()
         }
+    }
+
+    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     companion object {

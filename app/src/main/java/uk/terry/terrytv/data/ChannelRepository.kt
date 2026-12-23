@@ -54,6 +54,8 @@ class ChannelRepository(
             _refreshing.value = true
             val categories = api.categories(cfg)
             val channels = api.channels(cfg)
+            // An empty answer where there were channels is a server fault, not a new line-up (v0.7.1).
+            if (channels.isEmpty() && !current?.channels.isNullOrEmpty()) throw java.io.IOException("The server sent an empty channel list")
             val now = System.currentTimeMillis()
             val unchanged = current != null && current.categories == categories && current.channels == channels
             val next = if (unchanged) current!!.copy(savedAt = now) else ChannelCache(now, categories, channels)

@@ -37,6 +37,9 @@ data class VodCache(
     val movies: List<VodItem>,
     val seriesCategories: List<Category>,
     val series: List<SeriesItem>,
+    /** When the server first answered "no titles" while saved ones were kept; 0 = it hasn't (v0.7.1). */
+    val moviesEmptySince: Long = 0,
+    val seriesEmptySince: Long = 0,
 )
 
 data class MovieDetail(
@@ -87,3 +90,16 @@ data class ResumePoint(
 
 fun movieKey(id: Int) = "m:$id"
 fun episodeKey(id: String) = "e:$id"
+
+/**
+ * Which episode a series page starts on (v0.7.1). [partKey] is the part-watched episode and
+ * [doneKey] the last finished one, with when each happened; whichever is more recent decides.
+ * Finishing an episode used to send the page back to episode 1.
+ */
+fun episodeToOffer(all: List<Episode>, partKey: String?, partAt: Long, doneKey: String?, doneAt: Long): Episode? {
+    val part = all.firstOrNull { episodeKey(it.id) == partKey }
+    val done = all.indexOfFirst { episodeKey(it.id) == doneKey }
+    if (part != null && (done < 0 || partAt >= doneAt)) return part
+    if (done >= 0) return all.getOrNull(done + 1) ?: all[done]
+    return all.firstOrNull()
+}

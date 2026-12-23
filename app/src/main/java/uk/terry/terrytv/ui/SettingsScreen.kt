@@ -49,6 +49,7 @@ import androidx.compose.material3.Text as M3Text
 fun SettingsScreen(vm: AppViewModel) {
     val saved by vm.config.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
+    val vodRefreshing by vm.vodRefreshing.collectAsState()
     val lastRefresh by vm.lastRefreshAt.collectAsState()
     val error by vm.lastError.collectAsState()
     val startOnLast by vm.startOnLast.collectAsState()
@@ -88,7 +89,11 @@ fun SettingsScreen(vm: AppViewModel) {
             Modifier.fillMaxSize().padding(horizontal = 40.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { SectionTitle("Server", "Your Dispatcharr server and a Dispatcharr user with an XC password. The provider is managed in Dispatcharr.") }
+            item { SectionTitle(
+                "Server",
+                if (vm.dvrAvailable) "Your Dispatcharr server and a Dispatcharr user with an XC password. The provider is managed in Dispatcharr."
+                else "The TV provider's address and login. These are normally filled in for you.",
+            ) }
             item {
                 TvTextField(
                     value = server,
@@ -137,12 +142,12 @@ fun SettingsScreen(vm: AppViewModel) {
                     }
                     if (saved != null) {
                         TvTile(onClick = { vm.refreshNow() }, selected = true, selectedColor = TT.Card, radius = 8.dp) {
-                            Text("Refresh channels and guide", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                            Text("Refresh channels, guide, films and series", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                         }
                     }
                     val line = when {
                         status != null -> status!!
-                        refreshing -> "Updating in the background…"
+                        refreshing || vodRefreshing -> "Updating in the background…"
                         error != null -> "Last refresh failed: $error"
                         lastRefresh != null -> "Connected"
                         else -> null
@@ -281,7 +286,7 @@ fun SettingsScreen(vm: AppViewModel) {
             item {
                 SectionTitle(
                     "Categories",
-                    "OK shows or hides a category in TerryTV only; Dispatcharr, Plex and other devices are not affected. " +
+                    "OK shows or hides a category on this TV only; other devices are not affected. " +
                         "Right starts moving a category, Up / Down places it, OK drops it. Channel numbers still work for hidden channels.",
                 )
             }

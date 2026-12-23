@@ -268,7 +268,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val vodPlay: StateFlow<VodPlay?> = _vodPlay.asStateFlow()
 
     init {
-        viewModelScope.launch { vodRepo.loadCache() }
+        val vodLoaded = viewModelScope.async { vodRepo.loadCache() }
         // v0.5.4: the guide's saved copy loads alongside, so Home shows as soon as the channel list is read.
         val guideLoaded = viewModelScope.async { guideRepo.loadCache() }
         viewModelScope.launch {
@@ -306,6 +306,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Open from the cache now; refresh quietly behind it (spec A1).
                 val oldCache = repo.data.value?.channels?.let { list -> list.isNotEmpty() && list.none { it.quality != null } } == true
                 guideLoaded.await() // so the guide refresh sees the saved copy and only refreshes when stale
+                vodLoaded.await() // likewise films and series: a refresh must not race the saved copy (v0.7.1)
                 refreshInBackground(cfg, force = oldCache)
             }
         }
@@ -349,7 +350,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (checkForUpdates(manual = false)) return
         }
         guideRepo.refresh(cfg, repo.data.value?.channels.orEmpty(), force)
-        vodRepo.refresh(cfg, force) // last, and quietly: live TV always comes first
+        refreshVod(cfg, force) // last, and quietly: live TV always comes first
+    }
+
+    private var vodRetry: kotlinx.coroutines.Job? = null
+
+    /** Films and series. A list that failed keeps its saved copy, is logged, and is tried again shortly (v0.7.1). */
+    private suspend fun refreshVod(cfg: ServerConfig, force: Boolean) {
+        val problems = vodRepo.refresh(cfg, force)
+        if (problems.isEmpty()) return
+        reportVodProblems(problems)
+        if (vodRetry?.isActive == true) return
+        vodRetry = viewModelScope.launch {
+            for (minutes in VOD_RETRY_MINUTES) {
+                delay(minutes * 60_000L)
+                val now = _config.value ?: return@launch
+                if (vodRepo.refresh(now, force = true).isEmpty()) return@launch
+            }
+        }
+    }
+
+    /** One Issue Log row per list per day. Servers that never had films (some Dispatcharr setups) stay quiet. */
+    private fun reportVodProblems(problems: List<uk.terry.terrytv.data.VodProblem>) {
+        val today = java.time.LocalDate.now()
+        problems.filter { updater.isFamily || it.kept > 0 }.forEach { p ->
+            if (reportedFailures.add("list:${p.list}:$today"))
+                logIssue("${p.list} list didn't load", "${p.reason} | kept ${p.kept} saved", uk.terry.terrytv.data.Net.trail())
+        }
     }
 
     private fun prettyCategory(name: String) = name.replace(Regex("^[A-Z]{2,3}\\s*\\|\\s*"), "").trim()
@@ -753,11 +780,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resumeFor(key: String): ResumePoint? = resumePoints.value.firstOrNull { it.key == key }
 
-    /** The episode to offer first for a series: the one last watched, else the first. */
+    /** The episode to offer first for a series: the part-watched one, else the one after the last finished, else the first. */
     fun continueEpisode(series: SeriesItem, detail: SeriesDetail): Episode? {
         val all = detail.seasons.values.flatten()
-        val last = resumePoints.value.firstOrNull { it.seriesId == series.id } ?: return all.firstOrNull()
-        return all.firstOrNull { episodeKey(it.id) == last.key } ?: all.firstOrNull()
+        val part = resumePoints.value.firstOrNull { it.seriesId == series.id }
+        val done = vodHistory.value.firstOrNull { it.third == series.id }
+        return uk.terry.terrytv.data.episodeToOffer(all, part?.key, part?.updated ?: 0L, done?.first, (done?.second ?: 0L) * 1000)
     }
 
     fun isVodFavourite(key: String): Boolean = key in vodFavourites.value
@@ -790,7 +818,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _screen.value = Screen.VodDetail
         val cfg = _config.value ?: return
         viewModelScope.launch {
-            _movieDetail.value = runCatching { api.movieDetail(cfg, item.id) }.getOrNull()
+            // No details is an answer too, or the page would say "Loading details…" for ever (v0.7.1).
+            val detail = runCatching { api.movieDetail(cfg, item.id) }
+                .getOrDefault(MovieDetail(null, null, null, null, null, null))
+            // A slow answer must not land on a film opened since.
+            if ((_vodTarget.value as? VodTarget.Film)?.item?.id == item.id) _movieDetail.value = detail
         }
     }
 
@@ -804,10 +836,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _screen.value = Screen.VodDetail
         val cfg = _config.value ?: return
         viewModelScope.launch {
+            fun stillOpen() = (_vodTarget.value as? VodTarget.Show)?.item?.id == item.id
             try {
-                _seriesDetail.value = api.seriesDetail(cfg, item.id)
+                val detail = api.seriesDetail(cfg, item.id)
+                if (stillOpen()) _seriesDetail.value = detail
             } catch (e: Exception) {
-                if (_seriesDetail.value == null) _detailError.value = e.message ?: "Could not load episodes"
+                if (stillOpen() && _seriesDetail.value == null) _detailError.value = e.message ?: "Could not load episodes"
             }
         }
     }
@@ -906,6 +940,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val NEW_COUNT = 120
         const val SEARCH_LIMIT = 150
+        /** Waits between tries after films or series failed to load. */
+        val VOD_RETRY_MINUTES = listOf(2, 10, 30, 60, 120)
     }
 
     // ---- Updates and server address (v0.5) -------------------------------------------------------
@@ -1012,16 +1048,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!reportedFailures.add(title)) return
         val causes = generateSequence(e.cause) { it.cause }.take(4)
             .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message ?: ""}".take(150) }
+        logIssue(title, "${e.errorCodeName}${if (causes.isNotBlank()) " | $causes" else ""}", uk.terry.terrytv.data.Net.trail())
+    }
+
+    /** Adds a row to the Issue Log sheet, with the login removed. */
+    private fun logIssue(title: String, error: String, servers: String) {
         fun clean(t: String): String {
             var out = t
             _config.value?.let { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { out = out.replace(it, "***") } }
             return out
         }
-        val error = clean("${e.errorCodeName}${if (causes.isNotBlank()) " | $causes" else ""}").take(900)
-        val servers = clean(uk.terry.terrytv.data.Net.trail()).take(900)
         viewModelScope.launch {
             val name = settings.deviceName.first().ifBlank { checkIn.defaultName() }
-            issueLog.send(name, "${getApplication<Application>().packageName.substringAfterLast('.')} $versionName", clean(title), error, servers)
+            issueLog.send(name, "${getApplication<Application>().packageName.substringAfterLast('.')} $versionName", clean(title), clean(error).take(900), clean(servers).take(900))
         }
     }
 
@@ -1250,8 +1289,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun zone(cfg: ServerConfig): String? {
         if (!serverZoneChecked) {
-            serverZone = runCatching { api.serverTimezone(cfg) }.getOrNull()
-            serverZoneChecked = true
+            // Only a real answer is remembered; after a failure the next catch-up asks again (v0.7.1).
+            runCatching { api.serverTimezone(cfg) }.onSuccess { serverZone = it; serverZoneChecked = true }
         }
         return serverZone
     }

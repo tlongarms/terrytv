@@ -42,7 +42,7 @@ class XtreamApi(
     }
 
     suspend fun categories(cfg: ServerConfig): List<Category> {
-        val arr = get(apiUrl(cfg, "get_live_categories")) as? JsonArray ?: return emptyList()
+        val arr = get(apiUrl(cfg, "get_live_categories")) as? JsonArray ?: throw IOException(NOT_A_LIST)
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].str() ?: return@mapNotNull null
@@ -51,7 +51,7 @@ class XtreamApi(
     }
 
     suspend fun channels(cfg: ServerConfig): List<Channel> {
-        val arr = get(apiUrl(cfg, "get_live_streams")) as? JsonArray ?: return emptyList()
+        val arr = get(apiUrl(cfg, "get_live_streams")) as? JsonArray ?: throw IOException(NOT_A_LIST)
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o["stream_id"].str()?.toDoubleOrNull()?.toInt() ?: return@mapNotNull null
@@ -204,8 +204,8 @@ class XtreamApi(
 
     /**
      * Reads a big JSON list straight from the network without holding the whole text in memory
-     * (film lists can run to tens of thousands of entries). An answer that is not a list means the
-     * server has no VOD, which is fine: an empty list comes back.
+     * (film lists can run to tens of thousands of entries). Anything but a complete list is an
+     * error (v0.7.1): it used to count as "no titles", which wiped the saved films.
      */
     @OptIn(ExperimentalSerializationApi::class)
     private suspend fun <T> getList(url: HttpUrl, ser: KSerializer<T>): List<T> = withContext(Dispatchers.IO) {
@@ -214,15 +214,16 @@ class XtreamApi(
         listClient.newCall(request).execute().use { resp ->
             when {
                 resp.code == 401 || resp.code == 403 -> throw IOException("Wrong username or XC password")
-                !resp.isSuccessful -> return@withContext emptyList()
+                !resp.isSuccessful -> throw IOException("Server answered HTTP ${resp.code}")
             }
-            val body = resp.body ?: return@withContext emptyList()
+            val body = resp.body ?: throw IOException("Empty answer from server")
             try {
                 json.decodeFromStream(ListSerializer(ser), body.byteStream())
             } catch (e: IOException) {
                 throw e
             } catch (e: Exception) {
-                emptyList()
+                // Never include the parser's message: it can quote the answer.
+                throw IOException(NOT_A_LIST)
             }
         }
     }
@@ -303,6 +304,8 @@ class XtreamApi(
         }
     }
 }
+
+private const val NOT_A_LIST = "The server's answer was not a complete list"
 
 /** Xtream servers send numbers as numbers or strings; read both. */
 private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull

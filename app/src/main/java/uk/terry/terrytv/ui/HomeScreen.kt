@@ -121,7 +121,7 @@ fun HomeScreen(vm: AppViewModel) {
 
         if (!hasData) {
             val msg = when {
-                refreshing -> "Loading channels from Dispatcharr…"
+                refreshing -> "Loading channels…"
                 error != null -> "Could not load channels: $error"
                 else -> "No channels yet"
             }
