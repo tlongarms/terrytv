@@ -49,6 +49,8 @@ val PlexSans = FontFamily(
     Font("plex_sans_semibold.ttf", FontWeight.SemiBold),
     Font("plex_sans_bold.ttf", FontWeight.Bold),
 )
+/** The stars, arrows and dots Plex doesn't have (from DejaVu Sans), so they never depend on the PC's fonts. */
+val Symbols = FontFamily(Font("symbols.ttf"))
 val Mono = FontFamily(
     Font("plex_mono_regular.ttf", FontWeight.Normal),
     Font("plex_mono_semibold.ttf", FontWeight.SemiBold),

@@ -89,11 +89,18 @@ object Typing {
     fun set(box: Any, on: Boolean) { if (on) boxes.add(box) else boxes.remove(box) }
 }
 
+private const val SYMBOLS = "◄►❚★☆●▾▲▼◉◔"
+
+private fun withSymbols(text: String) = buildAnnotatedString {
+    append(text)
+    text.forEachIndexed { i, c -> if (c in SYMBOLS) addStyle(SpanStyle(fontFamily = uk.terry.terrytv.ui.Symbols, fontWeight = FontWeight.Normal), i, i + 1) }
+}
+
 @Composable
 fun Label(
     text: String, color: Color = TT.Text, size: TextUnit = 13.sp, weight: FontWeight = FontWeight.Normal,
     modifier: Modifier = Modifier, lines: Int = 1,
-) = Text(text, color = color, fontSize = size, fontWeight = weight, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = modifier, lineHeight = size * 1.45f)
+) = Text(withSymbols(text), color = color, fontSize = size, fontWeight = weight, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = modifier, lineHeight = size * 1.45f)
 
 /** Any clickable tile: lifts on hover, optional double click and right click. */
 @OptIn(ExperimentalFoundationApi::class)
