@@ -10,6 +10,10 @@ object ReleaseNotes {
     private val FAMILY = BuildConfig.APPLICATION_ID.endsWith(".family")
 
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        20 to ("0.7.2" to listOf(
+            "Live channels that played with no sound now have it",
+            "Stream info (OK twice while watching) also shows the channel's sound format",
+        )),
         19 to ("0.7.1" to listOf(
             "Films and Series no longer disappear when the provider has a problem: your saved list stays and TerryTV tries again",
             "A series opens on the next episode after the last one you finished, not back at episode 1",

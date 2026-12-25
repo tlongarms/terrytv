@@ -27,9 +27,10 @@ android {
         applicationId = "uk.terry.terrytv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.7.1"
+        versionCode = 20
+        versionName = "0.7.2"
         manifestPlaceholders["appLabel"] = "TerryTV"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PRESET_SERVER", "\"\"")
         buildConfigField("String", "PRESET_USER", "\"\"")
         buildConfigField("String", "PRESET_PASS", "\"\"")
@@ -109,6 +110,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.0") // recordings still in progress (v0.7)
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1") // MP2 sound (v0.7.2); keep in step with media3
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -121,4 +123,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
