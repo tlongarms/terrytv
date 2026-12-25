@@ -10,6 +10,11 @@ object ReleaseNotes {
     private val FAMILY = BuildConfig.APPLICATION_ID.endsWith(".family")
 
     val byVersion: Map<Int, Pair<String, List<String>>> = mapOf(
+        21 to ("0.8.0" to listOfNotNull(
+            "Watch away from home: when your home server can't be reached, TerryTV goes straight to your TV provider, and back again when it can".takeIf { !FAMILY },
+            "Set it up once in Settings, Away from home, with your provider's address and login".takeIf { !FAMILY },
+            "Favourites are matched up by name the first time, then each place keeps its own".takeIf { !FAMILY },
+        )),
         19 to ("0.7.1" to listOf(
             "Films and Series no longer disappear when the provider has a problem: your saved list stays and TerryTV tries again",
             "A series opens on the next episode after the last one you finished, not back at episode 1",

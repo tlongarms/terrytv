@@ -307,7 +307,7 @@ fun GuideScreen(vm: AppViewModel) {
                 }
                 add(TrackChoice("● Record every episode of ${p.title}", -4, null, 0, null, false, action = "series"))
                 add(TrackChoice("● Record new episodes only", -4, null, 0, null, false, action = "seriesnew"))
-            } else if (p != null && p.stop > now && vm.dvrAvailable) {
+            } else if (p != null && p.stop > now && vm.dvrAvailable && !vm.isAway.value) {
                 add(TrackChoice("Recording: connect it in Settings first", -4, null, 0, null, false, action = "settings"))
             }
             if (p != null && p.start > now) add(TrackChoice(if (reminded) "Cancel reminder" else "Remind me", -4, null, 0, null, false, action = "remind"))

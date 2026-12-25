@@ -12,18 +12,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import uk.terry.terrytv.data.AccountStatus
 import uk.terry.terrytv.data.CategoryRow
 import uk.terry.terrytv.data.Channel
+import uk.terry.terrytv.data.ChannelCache
 import uk.terry.terrytv.data.ChannelRepository
 import uk.terry.terrytv.data.GuideCache
 import uk.terry.terrytv.data.GuideRepository
 import uk.terry.terrytv.data.Programme
 import uk.terry.terrytv.data.Reminder
 import uk.terry.terrytv.data.ServerConfig
+import uk.terry.terrytv.data.Source
+import uk.terry.terrytv.data.chooseAway
+import uk.terry.terrytv.data.favouritesByName
+import uk.terry.terrytv.data.mergeVersions
 import uk.terry.terrytv.data.SettingsStore
 import uk.terry.terrytv.data.TrackPref
 import uk.terry.terrytv.data.XtreamApi
@@ -90,12 +96,25 @@ enum class DualSound { Focus, Left, Right, Both }
 const val CAT_FAVOURITES = "__favourites"
 const val CAT_RECENT = "__recent"
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val api = XtreamApi()
     private val settings = SettingsStore(app)
-    private val repo = ChannelRepository(app, api)
-    private val guideRepo = GuideRepository(app, api)
-    private val vodRepo = VodRepository(app, api)
+    private fun newSource(app: Application, away: Boolean): Source {
+        val prefix = if (away) "away-" else ""
+        return Source(away, ChannelRepository(app, api, prefix), GuideRepository(app, api, prefix), VodRepository(app, api, prefix))
+    }
+    private val homeSource = newSource(app, away = false)
+    private val awaySource = newSource(app, away = true)
+
+    /** The lists in use: home's, or the provider's own when home can't be reached (v0.8). */
+    private val current = MutableStateFlow(homeSource)
+    private val repo get() = current.value.channels
+    private val guideRepo get() = current.value.guide
+    private val vodRepo get() = current.value.vod
+    private fun <T> live(initial: T, pick: (Source) -> StateFlow<T>): StateFlow<T> =
+        current.flatMapLatest { pick(it) }.stateIn(viewModelScope, SharingStarted.Eagerly, initial)
+    private val channelData: StateFlow<ChannelCache?> = live(null) { it.channels.data }
     private val updater = Updater(app)
     private val checkIn = CheckIn(app)
     private var lastUpdateCheck = 0L
@@ -106,16 +125,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _config = MutableStateFlow<ServerConfig?>(null)
     val config: StateFlow<ServerConfig?> = _config.asStateFlow()
 
-    val refreshing: StateFlow<Boolean> = combine(repo.refreshing, guideRepo.refreshing) { a, b -> a || b }
+    /** The two servers as set up in Settings; [config] is whichever of them is in use. */
+    private val _homeConfig = MutableStateFlow<ServerConfig?>(null)
+    val homeConfig: StateFlow<ServerConfig?> = _homeConfig.asStateFlow()
+    private val _awayConfig = MutableStateFlow<ServerConfig?>(null)
+    val awayConfig: StateFlow<ServerConfig?> = _awayConfig.asStateFlow()
+    val isAway: StateFlow<Boolean> = current.map { it.away }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val refreshing: StateFlow<Boolean> = combine(live(false) { it.channels.refreshing }, live(false) { it.guide.refreshing }) { a, b -> a || b }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val lastError: StateFlow<String?> = repo.lastError
-    val guideError: StateFlow<String?> = guideRepo.lastError
-    val hasData: StateFlow<Boolean> = repo.data.map { it != null && it.channels.isNotEmpty() }
+    val lastError: StateFlow<String?> = live(null) { it.channels.lastError }
+    val guideError: StateFlow<String?> = live(null) { it.guide.lastError }
+    val hasData: StateFlow<Boolean> = channelData.map { it != null && it.channels.isNotEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val lastRefreshAt: StateFlow<Long?> = repo.data.map { it?.savedAt }
+    val lastRefreshAt: StateFlow<Long?> = channelData.map { it?.savedAt }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val guide: StateFlow<GuideCache?> = guideRepo.guide
+    val guide: StateFlow<GuideCache?> = live(null) { it.guide.guide }
 
     /** Ticks every 30 s so now/next, progress bars and reminders move on. */
     private val _now = MutableStateFlow(System.currentTimeMillis())
@@ -144,13 +170,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Duplicate channels merged (v0.3): channels in the same category with the same cleaned name
      * become one entry. The map is primary id -> all versions, best quality first.
      */
-    private val variants: StateFlow<Map<Int, List<Channel>>> = repo.data.map { d ->
-        d?.channels.orEmpty()
-            .groupBy { it.categoryId + "|" + NameCleaner.groupName(it.rawName) }
-            .values
-            // Best quality first; at equal quality the main feed before Virgin Media or backup feeds (FB2).
-            .map { group -> group.sortedWith(compareByDescending<Channel> { it.qualityRank }.thenBy { it.source != null }.thenBy { it.num }) }
-            .associateBy { it.first().id }
+    private val variants: StateFlow<Map<Int, List<Channel>>> = channelData.map { d ->
+        mergeVersions(d?.channels.orEmpty()).associateBy { it.first().id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** One entry per channel after merging, in channel number order. */
@@ -158,7 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Every Dispatcharr category with a channel, in the user's order, hidden ones included (for Settings). */
-    val allCategories: StateFlow<List<CategoryRow>> = combine(repo.data, merged, categoryOrder) { d, all, order ->
+    val allCategories: StateFlow<List<CategoryRow>> = combine(channelData, merged, categoryOrder) { d, all, order ->
         if (d == null) emptyList() else {
             val counts = all.groupingBy { it.categoryId }.eachCount()
             val rows = d.categories.mapNotNull { c -> counts[c.id]?.let { CategoryRow(c.id, prettyCategory(c.name), it) } }
@@ -216,11 +237,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Films and series state (v0.4) ---------------------------------------------------------
 
-    val vodData: StateFlow<VodCache?> = vodRepo.data
-    val vodRefreshing: StateFlow<Boolean> = vodRepo.refreshing
-    val hasFilms: StateFlow<Boolean> = vodRepo.data.map { !it?.movies.isNullOrEmpty() }
+    val vodData: StateFlow<VodCache?> = live(null) { it.vod.data }
+    val vodRefreshing: StateFlow<Boolean> = live(false) { it.vod.refreshing }
+    val hasFilms: StateFlow<Boolean> = vodData.map { !it?.movies.isNullOrEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val hasSeries: StateFlow<Boolean> = vodRepo.data.map { !it?.series.isNullOrEmpty() }
+    val hasSeries: StateFlow<Boolean> = vodData.map { !it?.series.isNullOrEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val resumePoints: StateFlow<List<ResumePoint>> = settings.resumePoints
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -268,18 +289,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val vodPlay: StateFlow<VodPlay?> = _vodPlay.asStateFlow()
 
     init {
-        val vodLoaded = viewModelScope.async { vodRepo.loadCache() }
-        // v0.5.4: the guide's saved copy loads alongside, so Home shows as soon as the channel list is read.
-        val guideLoaded = viewModelScope.async { guideRepo.loadCache() }
         viewModelScope.launch {
+            _homeConfig.value = settings.config.first()
+            if (awaySupported) _awayConfig.value = settings.awayConfig.first()
+            // v0.8: home or away is settled first, so the right list opens. At home the answer takes a moment.
+            val slow = viewModelScope.launch { delay(1_500); showToast("Looking for your home server…") }
+            val wasAway = _awayConfig.value != null && settings.lastPlaceAway.first()
+            usePlace(chooseAway(_homeConfig.value, _awayConfig.value, tries = if (wasAway) 1 else 2, answers = api::answers) ?: false)
+            slow.cancel()
+            val vodLoaded = viewModelScope.async { vodRepo.loadCache() }
+            // v0.5.4: the guide's saved copy loads alongside, so Home shows as soon as the channel list is read.
+            val guideLoaded = viewModelScope.async { guideRepo.loadCache() }
             repo.loadCache()
             _selectedCategory.value = settings.lastCategory.first()
             val lastId = settings.lastChannel.first()
             lastFocusedId = lastId
-            val cfg = settings.config.first()
-            _config.value = cfg
+            val cfg = _config.value
             // A family copy's built-in login is saved on first start, so later updates (which carry no login) keep it.
-            if (cfg != null && cfg.isComplete) settings.saveConfig(cfg)
+            _homeConfig.value?.let { settings.saveConfig(it) }
             // A name for check-ins from a family build's preset (device=...), kept like the login.
             if (BuildConfig.PRESET_DEVICE.isNotBlank() && settings.deviceName.first().isBlank()) settings.setDeviceName(BuildConfig.PRESET_DEVICE)
             // What's new after an update (v0.5.1); a brand new install has nothing to compare, so stays quiet.
@@ -299,6 +326,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 val last = lastId?.let { id -> repo.data.value?.channels?.firstOrNull { it.id == id } }
                 if (settings.startOnLast.first() && last != null) {
+                    variants.first { it.isNotEmpty() } // the list just read, once it has been merged
                     play(last) // spec S4
                 } else {
                     _screen.value = Screen.Home
@@ -319,6 +347,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!next.isAfter(nowZ)) next = next.plusDays(1)
                 delay(java.time.Duration.between(nowZ, next).toMillis())
                 _config.value?.let { refreshInBackground(it, force = true) }
+            }
+        }
+        // v0.8: notice leaving home or getting back.
+        if (awaySupported) viewModelScope.launch {
+            while (true) {
+                delay(60_000)
+                checkPlace()
             }
         }
         // v0.5.4: display choices from Settings.
@@ -349,8 +384,112 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (repo.lastError.value != null && updater.isFamily) {
             if (checkForUpdates(manual = false)) return
         }
+        if (cfg != _config.value) return // moved between home and away meanwhile; that has its own refresh
+        if (current.value.away) startAwayFavourites()
         guideRepo.refresh(cfg, repo.data.value?.channels.orEmpty(), force)
+        if (cfg != _config.value) return
         refreshVod(cfg, force) // last, and quietly: live TV always comes first
+    }
+
+    // ---- Home and away (v0.8) -----------------------------------------------------------------
+
+    /** Family copies always talk to the provider, so they have no "away". */
+    val awaySupported: Boolean get() = !updater.isFamily
+
+    private val placeCheck = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun usePlace(away: Boolean) {
+        settings.setPlace(away)
+        current.value = if (away) awaySource else homeSource
+        _config.value = if (away) _awayConfig.value else _homeConfig.value
+        if (_awayConfig.value != null) settings.setLastPlaceAway(away)
+    }
+
+    /** Looks for the home server and moves over if needed. Never while something is playing. */
+    private suspend fun checkPlace() {
+        fun busy() = _screen.value in setOf(Screen.Loading, Screen.Player, Screen.VodPlayer)
+        if (_awayConfig.value == null || busy() || !placeCheck.tryLock()) return
+        try {
+            val away = chooseAway(_homeConfig.value, _awayConfig.value, answers = api::answers) ?: return
+            if (away != current.value.away && !busy()) moveTo(away)
+        } finally {
+            placeCheck.unlock()
+        }
+    }
+
+    private suspend fun moveTo(away: Boolean) {
+        vodRetry?.cancel()
+        usePlace(away)
+        // Ids mean something else on the other server: drop everything that holds one.
+        previous = null
+        playingCategory = null
+        _playing.value = null
+        _playingVariant.value = null
+        _dueReminder.value = null
+        _vodTarget.value = null
+        _movieDetail.value = null
+        _seriesDetail.value = null
+        _vodCategory.value = emptyMap()
+        _vodQuery.value = emptyMap()
+        vodLastFocused.clear()
+        serverZone = null
+        serverZoneChecked = false
+        _recordings.value = emptyList()
+        lastFocusedId = settings.lastChannel.first()
+        _selectedCategory.value = settings.lastCategory.first()
+        if (_screen.value != Screen.Settings) goHome()
+        showToast(if (away) "Home can't be reached: using your TV provider directly" else "Back on your home server")
+        val here = current.value
+        if (here.channels.data.value == null) here.channels.loadCache()
+        if (here.guide.guide.value == null) here.guide.loadCache()
+        if (here.vod.data.value == null) here.vod.loadCache()
+        val cfg = _config.value ?: return
+        if (current.value === here) viewModelScope.launch { refreshInBackground(cfg, force = false) }
+    }
+
+    /** The first time away, favourites start as the home ones the provider also has. */
+    private suspend fun startAwayFavourites() {
+        val channels = repo.data.value?.channels ?: return
+        if (settings.awayFavouritesSet.first()) return
+        val found = favouritesByName(settings.homeFavourites.first(), channels)
+        if (found.isNotEmpty() && current.value.away) settings.setFavourites(found)
+    }
+
+    /** Tests and keeps the provider's login for use away from home. */
+    suspend fun testAndSaveAway(cfg: ServerConfig): AccountStatus {
+        val status = try {
+            api.checkAccount(cfg)
+        } catch (e: Exception) {
+            AccountStatus(false, e.message ?: "Could not reach the server")
+        }
+        if (!status.ok) return status
+        val old = _awayConfig.value
+        if (old != null && (old.base != cfg.base || old.user != cfg.user)) forgetAway()
+        settings.saveAwayConfig(cfg)
+        _awayConfig.value = cfg
+        if (current.value.away) {
+            _config.value = cfg
+            viewModelScope.launch { refreshInBackground(cfg, force = true) }
+        } else {
+            viewModelScope.launch { checkPlace() }
+        }
+        return AccountStatus(true, "Saved. TerryTV will use this when it can't reach home")
+    }
+
+    fun removeAway() {
+        viewModelScope.launch {
+            settings.saveAwayConfig(null)
+            _awayConfig.value = null
+            if (current.value.away) moveTo(false)
+            forgetAway()
+        }
+    }
+
+    private suspend fun forgetAway() {
+        settings.clearAwayState()
+        awaySource.channels.clear()
+        awaySource.guide.clear()
+        awaySource.vod.clear()
     }
 
     private var vodRetry: kotlinx.coroutines.Job? = null
@@ -673,14 +812,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             AccountStatus(false, e.message ?: "Could not reach the server")
         }
         if (status.ok) {
-            val changed = _config.value?.let { it.base != cfg.base || it.user != cfg.user } ?: true
+            val changed = _homeConfig.value?.let { it.base != cfg.base || it.user != cfg.user } ?: true
             settings.saveConfig(cfg)
-            _config.value = cfg
+            _homeConfig.value = cfg
             if (changed) {
-                repo.clear()
-                guideRepo.clear()
-                vodRepo.clear()
+                homeSource.channels.clear()
+                homeSource.guide.clear()
+                homeSource.vod.clear()
             }
+            if (current.value.away) moveTo(false) else _config.value = cfg
             _screen.value = Screen.Home
             viewModelScope.launch { refreshInBackground(cfg, force = true) }
         }
@@ -974,6 +1114,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (updater.isFamily && cfg != null && info.server != null && info.server != cfg.base) {
             val next = cfg.copy(server = info.server)
             settings.saveConfig(next)
+            _homeConfig.value = next
             _config.value = next
             showToast("The provider moved - server updated")
             moved = true
@@ -1055,7 +1196,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun logIssue(title: String, error: String, servers: String) {
         fun clean(t: String): String {
             var out = t
-            _config.value?.let { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { out = out.replace(it, "***") } }
+            listOfNotNull(_homeConfig.value, _awayConfig.value).forEach { cfg -> listOf(cfg.user, cfg.pass).filter { it.length > 2 }.forEach { out = out.replace(it, "***") } }
             return out
         }
         viewModelScope.launch {
@@ -1073,6 +1214,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** TerryTV came back to the screen: check for updates (at most hourly) and a daily "started" check-in. */
     fun onAppResumed() {
+        viewModelScope.launch { checkPlace() }
         viewModelScope.launch {
             if (System.currentTimeMillis() - lastUpdateCheck > 60L * 60 * 1000) checkForUpdates(manual = false)
             val today = java.time.LocalDate.now().toString()
@@ -1401,8 +1543,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun dvr(): uk.terry.terrytv.data.DvrApi? {
         val key = dvrKey.value.takeIf { it.isNotBlank() } ?: return null
-        val cfg = _config.value ?: return null
-        if (!dvrAvailable) return null
+        val cfg = _homeConfig.value ?: return null
+        if (!dvrAvailable || current.value.away) return null
         return uk.terry.terrytv.data.DvrApi(cfg.base, key)
     }
 
@@ -1435,7 +1577,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Sign in once with the Dispatcharr web login; only the key it gives is kept. */
     fun connectDvr(user: String, pass: String, onDone: (String?) -> Unit) {
-        val cfg = _config.value ?: return onDone("Set up the server first")
+        val cfg = _homeConfig.value ?: return onDone("Set up the server first")
+        if (current.value.away) return onDone("Your home server can't be reached from here")
         viewModelScope.launch {
             val r = runCatching { uk.terry.terrytv.data.DvrApi.obtainKey(cfg.base, user.trim(), pass) }
             r.onSuccess { key ->

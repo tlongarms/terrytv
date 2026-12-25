@@ -47,7 +47,7 @@ import androidx.compose.material3.Text as M3Text
 /** Settings: Server (S1, S2), Playback (S4), Categories (S3 hide and reorder, display only). */
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
-    val saved by vm.config.collectAsState()
+    val saved by vm.homeConfig.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val vodRefreshing by vm.vodRefreshing.collectAsState()
     val lastRefresh by vm.lastRefreshAt.collectAsState()
@@ -155,6 +155,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     if (line != null) Text(line, fontSize = 12.sp, color = TT.Soft, modifier = Modifier.padding(start = 6.dp))
                 }
             }
+
+            // v0.8: the provider's own login, for when home can't be reached.
+            if (vm.awaySupported) item { AwaySettings(vm) }
 
             item { SectionTitle("Playback", null) }
             item {
@@ -439,4 +442,56 @@ private fun Toggle(on: Boolean) {
             .background(if (on) TT.Accent else TT.Track, androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 3.dp),
     )
+}
+
+/** The TV provider's login, used by itself when the home server doesn't answer (v0.8). */
+@Composable
+private fun AwaySettings(vm: AppViewModel) {
+    val away by vm.awayConfig.collectAsState()
+    val using by vm.isAway.collectAsState()
+    var server by remember(away) { mutableStateOf(away?.server ?: "") }
+    var user by remember(away) { mutableStateOf(away?.user ?: "") }
+    var pass by remember(away) { mutableStateOf(away?.pass ?: "") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(
+            "Away from home",
+            "Your TV provider's address and login, the same ones Dispatcharr uses. When home can't be reached, TerryTV goes straight to the provider, " +
+                "and back again when it can. You see the provider's own channels, films and series, without recordings.",
+        )
+        TvTextField(value = server, onValueChange = { server = it }, label = "Provider address", keyboardType = KeyboardType.Uri, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TvTextField(value = user, onValueChange = { user = it }, label = "Provider username", modifier = Modifier.weight(1f))
+            TvTextField(value = pass, onValueChange = { pass = it }, label = "Provider password", password = true, keyboardType = KeyboardType.Password, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TvTile(
+                onClick = {
+                    val cfg = ServerConfig(server, user, pass)
+                    if (!busy && cfg.isComplete) {
+                        busy = true
+                        status = "Testing connection…"
+                        scope.launch {
+                            status = vm.testAndSaveAway(cfg).message
+                            busy = false
+                        }
+                    }
+                },
+                selected = true, selectedColor = TT.Raised, radius = 8.dp,
+            ) {
+                Text("Test and save", color = TT.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+            }
+            if (away != null) TvTile(onClick = { status = "Removed"; vm.removeAway() }, selected = true, selectedColor = TT.Card, radius = 8.dp) {
+                Text("Remove", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+            }
+            val line = status ?: when {
+                using -> "In use now"
+                away != null -> "Ready"
+                else -> null
+            }
+            if (line != null) Text(line, fontSize = 12.sp, color = TT.Soft)
+        }
+    }
 }

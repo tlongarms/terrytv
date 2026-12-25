@@ -20,8 +20,10 @@ import java.io.File
 class ChannelRepository(
     context: Context,
     private val api: XtreamApi,
+    /** Put before the file name, so each server keeps its own saved copy (v0.8). */
+    private val prefix: String = "",
 ) {
-    private val file = File(context.filesDir, "channels.json")
+    private val file = File(context.filesDir, "${prefix}channels.json")
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
 
@@ -62,7 +64,7 @@ class ChannelRepository(
             // Publishing an equal list would not move anything on screen, but only swap when it changed.
             _data.value = next
             withContext(Dispatchers.IO) {
-                val tmp = File(file.parentFile, "channels.json.tmp")
+                val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeText(json.encodeToString(ChannelCache.serializer(), next))
                 java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }

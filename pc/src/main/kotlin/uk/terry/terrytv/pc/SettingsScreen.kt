@@ -74,7 +74,9 @@ private fun CategoryRow(name: String, count: Int, shown: Boolean, onToggle: () -
 @Composable
 fun SettingsScreen(app: PcApp) {
     val vm = app.vm
-    val saved by vm.config.collectAsState()
+    val saved by vm.homeConfig.collectAsState()
+    val awayLogin by vm.awayConfig.collectAsState()
+    val isAway by vm.isAway.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val vodRefreshing by vm.vodRefreshing.collectAsState()
     val error by vm.lastError.collectAsState()
@@ -94,6 +96,8 @@ fun SettingsScreen(app: PcApp) {
     var pass by remember(saved) { mutableStateOf(saved?.pass ?: "") }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var awayStatus by remember { mutableStateOf<String?>(null) }
+    var awayBusy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf<Pair<String, String>?>(null) }
     fun save() {
         if (busy) return
@@ -116,6 +120,35 @@ fun SettingsScreen(app: PcApp) {
                         Btn("Test and save", ::save, primary = true)
                         if (saved != null) Btn("Refresh channels, guide, films and series", { vm.refreshNow() })
                         val line = status ?: if (refreshing || vodRefreshing) "Updating…" else error?.let { "Last refresh failed: $it" }
+                        if (line != null) Label(line, TT.Soft, 12.sp, lines = 2)
+                    }
+                }
+            }
+            item {
+                Section(
+                    "Away from home",
+                    "Your TV provider's address and login, the same ones Dispatcharr uses. When home can't be reached, TerryTV goes straight to the provider, " +
+                        "and back again when it can. You see the provider's own channels, films and series, without recordings.",
+                ) {
+                    var awayServer by remember(awayLogin) { mutableStateOf(awayLogin?.server ?: "") }
+                    var awayUser by remember(awayLogin) { mutableStateOf(awayLogin?.user ?: "") }
+                    var awayPass by remember(awayLogin) { mutableStateOf(awayLogin?.pass ?: "") }
+                    fun saveAway() {
+                        val cfg = ServerConfig(awayServer, awayUser, awayPass)
+                        if (awayBusy || !cfg.isComplete) return
+                        awayBusy = true
+                        awayStatus = "Testing connection…"
+                        scope.launch { awayStatus = vm.testAndSaveAway(cfg).message; awayBusy = false }
+                    }
+                    TextBox(awayServer, { awayServer = it }, "Provider address", Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextBox(awayUser, { awayUser = it }, "Provider username", Modifier.weight(1f))
+                        TextBox(awayPass, { awayPass = it }, "Provider password", Modifier.weight(1f), password = true, onEnter = ::saveAway)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Btn("Test and save", ::saveAway)
+                        if (awayLogin != null) Btn("Remove", { awayStatus = "Removed"; vm.removeAway() })
+                        val line = awayStatus ?: if (isAway) "In use now" else if (awayLogin != null) "Ready" else null
                         if (line != null) Label(line, TT.Soft, 12.sp, lines = 2)
                     }
                 }

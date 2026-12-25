@@ -41,6 +41,22 @@ class XtreamApi(
         }
     }
 
+    /**
+     * Is an Xtream server there at all (v0.8)? Any JSON answer will do, even "wrong password"; a hotel
+     * router's web page, an error page or no answer in a few seconds will not.
+     */
+    suspend fun answers(cfg: ServerConfig): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val quick = client.newBuilder().callTimeout(ANSWER_SECS, TimeUnit.SECONDS).build()
+            val request = Request.Builder().url(apiUrl(cfg, null)).header("User-Agent", "TerryTV/0.1").build()
+            quick.newCall(request).execute().use { resp ->
+                resp.code < 500 && json.parseToJsonElement(resp.body?.string().orEmpty()) is JsonObject
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     suspend fun categories(cfg: ServerConfig): List<Category> {
         val arr = get(apiUrl(cfg, "get_live_categories")) as? JsonArray ?: throw IOException(NOT_A_LIST)
         return arr.mapNotNull { el ->
@@ -306,6 +322,7 @@ class XtreamApi(
 }
 
 private const val NOT_A_LIST = "The server's answer was not a complete list"
+private const val ANSWER_SECS = 3L
 
 /** Xtream servers send numbers as numbers or strings; read both. */
 private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull

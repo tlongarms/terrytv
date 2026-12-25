@@ -23,8 +23,10 @@ import java.util.Locale
 class GuideRepository(
     context: Context,
     private val api: XtreamApi,
+    /** Put before the file name, so each server keeps its own saved copy (v0.8). */
+    private val prefix: String = "",
 ) {
-    private val file = File(context.filesDir, "guide.json")
+    private val file = File(context.filesDir, "${prefix}guide.json")
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
 
@@ -59,7 +61,7 @@ class GuideRepository(
             val next = GuideCache(System.currentTimeMillis(), parsed)
             _guide.value = next
             withContext(Dispatchers.IO) {
-                val tmp = File(file.parentFile, "guide.json.tmp")
+                val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeText(json.encodeToString(GuideCache.serializer(), next))
                 java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }

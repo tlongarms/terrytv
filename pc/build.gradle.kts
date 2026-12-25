@@ -5,14 +5,14 @@ plugins {
     id("org.jetbrains.compose") version "1.10.3"
 }
 
-version = "0.7.1"
+version = "0.8.0"
 
 // The PC app is built from the TV app's own code for everything except screens and video, so a fix
 // to channels, guide, films or recordings there reaches the PC too. The few Android classes that
 // code touches are stood in for by src/main/kotlin/shim.
 val shared = listOf(
     "data/ChannelRepository.kt", "data/DvrApi.kt", "data/GuideRepository.kt", "data/Models.kt",
-    "data/NameCleaner.kt", "data/Net.kt", "data/SettingsStore.kt", "data/VodMerge.kt",
+    "data/NameCleaner.kt", "data/Net.kt", "data/Place.kt", "data/SettingsStore.kt", "data/VodMerge.kt",
     "data/VodModels.kt", "data/VodRepository.kt", "data/XtreamApi.kt",
     "ui/AppViewModel.kt", "update/ReleaseNotes.kt",
 )

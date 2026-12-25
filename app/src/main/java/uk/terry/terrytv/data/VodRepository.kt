@@ -24,8 +24,10 @@ import java.io.File
 class VodRepository(
     context: Context,
     private val api: XtreamApi,
+    /** Put before the file name, so each server keeps its own saved copy (v0.8). */
+    private val prefix: String = "",
 ) {
-    private val file = File(context.filesDir, "vod.json")
+    private val file = File(context.filesDir, "${prefix}vod.json")
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
 
@@ -62,7 +64,7 @@ class VodRepository(
             if (_data.value == null && problems.isNotEmpty() && next.movies.isEmpty() && next.series.isEmpty()) return problems
             _data.value = next
             withContext(Dispatchers.IO) {
-                val tmp = File(file.parentFile, "vod.json.tmp")
+                val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.outputStream().buffered().use { json.encodeToStream(VodCache.serializer(), next, it) }
                 java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }

@@ -355,6 +355,7 @@ class PcApp(dir: File) {
         val error by vm.lastError.collectAsState()
         val updated by vm.lastRefreshAt.collectAsState()
         val config by vm.config.collectAsState()
+        val away by vm.isAway.collectAsState()
         val target by vm.vodTarget.collectAsState()
         val seconds = rememberSeconds()
         val tabs = listOfNotNull(
@@ -362,7 +363,7 @@ class PcApp(dir: File) {
             Triple("Guide", Screen.Guide) { vm.openGuide() },
             Triple("Films", Screen.Films) { vm.openVod(VodKind.Films) }.takeIf { films },
             Triple("Series", Screen.Series) { vm.openVod(VodKind.Series) }.takeIf { series },
-            Triple("Recordings", Screen.Recordings) { vm.openRecordings() },
+            Triple("Recordings", Screen.Recordings) { vm.openRecordings() }.takeIf { !away },
             Triple("Settings", Screen.Settings) { vm.openSettings() },
         ).filter { config != null || it.second == Screen.Settings }
         val active = if (screen == Screen.VodDetail) (if (target is uk.terry.terrytv.ui.VodTarget.Show) Screen.Series else Screen.Films) else screen
@@ -380,6 +381,7 @@ class PcApp(dir: File) {
                 error != null -> "Offline" + (updated?.let { " - last updated ${hhmm(it)}" } ?: "")
                 else -> updated?.let { "Updated ${hhmm(it)}" }
             }
+            if (away) Label("Away from home", TT.Accent, 12.sp, FontWeight.SemiBold, Modifier.padding(end = 14.dp))
             if (status != null) Label(status, if (refreshing) TT.Accent else TT.Dim, 12.sp)
             Spacer(Modifier.width(14.dp))
             Label(SimpleDateFormat("EEE d MMM  ", Locale.UK).format(Date(seconds)) + hhmm(seconds), TT.Soft, 14.sp)

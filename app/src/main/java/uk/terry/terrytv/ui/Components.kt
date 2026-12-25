@@ -263,6 +263,7 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
     val error by vm.lastError.collectAsState()
     val hasFilms by vm.hasFilms.collectAsState()
     val hasSeries by vm.hasSeries.collectAsState()
+    val away by vm.isAway.collectAsState()
     Row(
         modifier.fillMaxWidth().height(44.dp).padding(horizontal = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -270,7 +271,7 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
         Logo()
         androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp))
         // Films and Series only appear when the server has them (v0.4), so Dispatcharr setups look as before.
-        Tab.entries.filter { (it != Tab.Films || hasFilms) && (it != Tab.Series || hasSeries) && (it != Tab.Recordings || vm.dvrAvailable) }.forEach { tab ->
+        Tab.entries.filter { (it != Tab.Films || hasFilms) && (it != Tab.Series || hasSeries) && (it != Tab.Recordings || (vm.dvrAvailable && !away)) }.forEach { tab ->
             val isActive = tab == active
             TvTile(
                 onClick = {
@@ -298,6 +299,7 @@ fun AppHeader(vm: AppViewModel, active: Tab, modifier: Modifier = Modifier) {
             }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        if (away) Text("Away from home", color = TT.Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 14.dp))
         RefreshStatus(refreshing, lastRefresh, error)
         androidx.compose.foundation.layout.Spacer(Modifier.size(18.dp))
         Clock()
