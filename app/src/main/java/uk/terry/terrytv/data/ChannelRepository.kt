@@ -64,7 +64,7 @@ class ChannelRepository(
             withContext(Dispatchers.IO) {
                 val tmp = File(file.parentFile, "channels.json.tmp")
                 tmp.writeText(json.encodeToString(ChannelCache.serializer(), next))
-                tmp.renameTo(file)
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }
             _lastError.value = null
         } catch (e: Exception) {

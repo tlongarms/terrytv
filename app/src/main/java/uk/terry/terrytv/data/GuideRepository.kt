@@ -61,7 +61,7 @@ class GuideRepository(
             withContext(Dispatchers.IO) {
                 val tmp = File(file.parentFile, "guide.json.tmp")
                 tmp.writeText(json.encodeToString(GuideCache.serializer(), next))
-                tmp.renameTo(file)
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }
             _lastError.value = null
         } catch (e: Exception) {

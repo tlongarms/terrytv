@@ -64,7 +64,7 @@ class VodRepository(
             withContext(Dispatchers.IO) {
                 val tmp = File(file.parentFile, "vod.json.tmp")
                 tmp.outputStream().buffered().use { json.encodeToStream(VodCache.serializer(), next, it) }
-                tmp.renameTo(file)
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) // renameTo cannot replace a file on Windows
             }
             return problems
         } catch (e: CancellationException) {
