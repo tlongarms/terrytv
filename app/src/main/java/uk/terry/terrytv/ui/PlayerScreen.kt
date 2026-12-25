@@ -63,6 +63,7 @@ import kotlinx.coroutines.delay
 import uk.terry.terrytv.data.Channel
 import uk.terry.terrytv.data.TrackPref
 import uk.terry.terrytv.data.SmoothPlayback
+import uk.terry.terrytv.data.Sound
 import uk.terry.terrytv.data.source
 import uk.terry.terrytv.data.nowNext
 import java.util.Locale
@@ -568,6 +569,7 @@ fun PlayerScreen(vm: AppViewModel) {
                 isError = error != null,
                 details = if (showDetails) {
                     (videoInfo ?: "Stream info not available yet") +
+                        (Sound.describe(tracks)?.let { "  -  $it" } ?: "") +
                         if (smoothSecs > 0) "  -  Smooth $smoothSecs s, ${SmoothPlayback.recovered.get()} drops recovered" else ""
                 } else null,
                 modifier = Modifier.align(Alignment.BottomCenter),

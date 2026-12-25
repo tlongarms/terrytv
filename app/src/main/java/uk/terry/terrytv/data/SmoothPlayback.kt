@@ -33,7 +33,7 @@ object SmoothPlayback {
 
     @OptIn(UnstableApi::class)
     fun buildPlayer(context: Context, seconds: Int): ExoPlayer {
-        val builder = ExoPlayer.Builder(context)
+        val builder = ExoPlayer.Builder(context, Sound.renderers(context))
         if (seconds > 0) {
             val cushion = seconds * 1000
             builder.setLoadControl(

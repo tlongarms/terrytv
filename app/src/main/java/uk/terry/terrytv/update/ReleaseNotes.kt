@@ -15,6 +15,10 @@ object ReleaseNotes {
             "Set it up once in Settings, Away from home, with your provider's address and login".takeIf { !FAMILY },
             "Favourites are matched up by name the first time, then each place keeps its own".takeIf { !FAMILY },
         )),
+        20 to ("0.7.2" to listOf(
+            "Live channels that played with no sound now have it",
+            "Stream info (OK twice while watching) also shows the channel's sound format",
+        )),
         19 to ("0.7.1" to listOf(
             "Films and Series no longer disappear when the provider has a problem: your saved list stays and TerryTV tries again",
             "A series opens on the next episode after the last one you finished, not back at episode 1",
@@ -84,5 +88,5 @@ object ReleaseNotes {
 
     /** Notes for every version after [seen] up to [current], newest first, at most three releases. */
     fun since(seen: Int, current: Int): List<Pair<String, List<String>>> =
-        byVersion.filterKeys { it in (seen + 1)..current }.toSortedMap(compareByDescending { it }).values.take(3)
+        byVersion.filter { (code, notes) -> code in (seen + 1)..current && notes.second.isNotEmpty() }.toSortedMap(compareByDescending { it }).values.take(3)
 }
